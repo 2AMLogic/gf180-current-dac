@@ -2,6 +2,10 @@
 
 Chronological record of merged PRs and closed issues. Maintained by the Guide role; newest first.
 
+### 2026-11-30
+
+- **PR #186**: chore: resync installed Loom surfaces
+
 ### 2026-11-25
 
 - **PR #184**: refactor: route open-coded via stacks in gen_array through Ink.stack
