@@ -5,6 +5,7 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 ### 2026-12-01
 
 - **PR #190**: chore(loom): resync installed Loom to v0.20.59
+- **Issue #127** (closed): Merge queue: add the merge_group trigger to the required-check workflow(s)
 
 ### 2026-11-30
 
