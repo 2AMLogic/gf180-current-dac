@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Unit tests for gen_array.py --check's three-way klayout decision (issue #87).
+"""Tests for gen_array.py layout generation and read-back checks.
 
-Must run on hosts where klayout is not importable at all: nothing here
-imports klayout, and gen_array.py's guarded import tolerates its absence.
+Only the GDS read-back tests require klayout. The other tests must run
+on hosts without it (issue #87).
 Verify with `python3 -s -m unittest layout.tests.test_gen_array_check`.
 """
 
@@ -121,6 +121,52 @@ class TestDriveNetsB0Slot(unittest.TestCase):
                     shifted[kind]["xt"] - shifted[kind]["xp"],
                     base[kind]["xt"] - base[kind]["xp"],
                 )
+
+
+@unittest.skipIf(gen_array.db is None, "GDS read-back requires klayout")
+class TestArrayReadBack(unittest.TestCase):
+    def setUp(self):
+        self.layout = gen_array.db.Layout()
+        self.layout.read(str(gen_array.GDS))
+        self.table = json.loads(gen_array.TABLE.read_text())
+
+    def read_back(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "array.gds"
+            gen_array.write(self.layout, path)
+            return gen_array.read_back(path, self.table)
+
+    def test_ambiguous_site_skips_only_its_pair(self):
+        db = gen_array.db
+        top = self.layout.top_cell()
+        first = next(i for i in top.each_inst() if i.cell.name == "elem_t00")
+        other = next(i for i in top.each_inst() if i.cell.name == "elem_t02")
+        origin = first.trans
+        step = db.Vector(1000, 0)
+        other.transform(db.Trans(step))
+        for offset in (0, 1000):
+            with self.subTest(array_offset=offset):
+                first.cell_inst = db.CellInstArray(
+                    first.cell_index, db.Trans(offset, 0) * origin,
+                    step, db.Vector(0, 0), 2, 1)
+                errors = self.read_back()
+                x, y = origin.disp.x, origin.disp.y
+                placements = [(x + offset, y), (x + offset + step.x, y)]
+                self.assertIn(f"elem_t00 (position 0): at {placements}, table says {(x, y)}", errors)
+                self.assertEqual([e for e in errors if e.startswith("pair ")], [
+                    "pair (7, 56) is not point-symmetric about the array centre"])
+
+    def test_array_of_units_preserves_counts_and_routing(self):
+        db = gen_array.db
+        element = self.layout.cell("elem_t00")
+        row = sorted((i for i in element.each_inst() if i.cell.name == "unit_cell"
+                      and i.trans.disp.y == 0), key=lambda i: i.trans.disp.x)
+        first, second = row[:2]
+        first.cell_inst = db.CellInstArray(
+            first.cell_index, first.trans, second.trans.disp - first.trans.disp,
+            db.Vector(0, 0), 2, 1)
+        second.delete()
+        self.assertEqual(self.read_back(), [])
 
 
 if __name__ == "__main__":
