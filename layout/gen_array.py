@@ -548,8 +548,8 @@ def drive_nets(table: dict, g: Geom, drv: dict, dx: int, per_row: int) -> list[d
         x0 = (RING + EL * col) * g.px
         slot = 0
         for n in mine:
-            if n["k"] == N_UNARY:        # b0: pin unit (2, 3), stub goes right of the pins
-                n["xt"] = x0 + 2 * g.px + XSNV + 1800 + (0 if n["kind"] == "sp" else PITCH_M5)
+            if n["k"] == N_UNARY:        # b0: stub clears right of its pin unit's pads
+                n["xt"] = x0 + n["unit"][0] * g.px + XSNV + 1800 + (0 if n["kind"] == "sp" else PITCH_M5)
             else:
                 n["xt"] = x0 + 1000 + slot * PITCH_M5
                 slot += 1
