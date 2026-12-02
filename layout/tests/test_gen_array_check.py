@@ -123,5 +123,86 @@ class TestDriveNetsB0Slot(unittest.TestCase):
                 )
 
 
+@unittest.skipIf(gen_array.db is None, "klayout not importable")
+class TestRingSignalRails(unittest.TestCase):
+    """Column rails, output collectors and output pins follow RING (issue #204)."""
+
+    TRACKS = (("vbn", "TRK_VBN"), ("iref", "TRK_IREF"),
+              ("outp", "TRK_OUTP"), ("outn", "TRK_OUTN"))
+
+    def _build(self, ring):
+        table = json.loads(gen_array.TABLE.read_text())
+        with mock.patch.object(gen_array, "RING", ring):
+            ly = gen_array.build(table)
+        return ly, ly.cell(gen_array.TOP), gen_array.SIDE * gen_array.EL + 2 * ring
+
+    def _pitch(self, ly):
+        # unit pitch from the dummy-ring instances in the top cell
+        top = ly.cell(gen_array.TOP)
+        dummies = [i for i in top.each_inst() if i.cell.name == "dummy_cell"]
+        xs = sorted({i.trans.disp.x for i in dummies})
+        ys = sorted({i.trans.disp.y for i in dummies})
+        return xs[1] - xs[0], ys[1] - ys[0]
+
+    def _check_ring(self, ring):
+        db = gen_array.db
+        W = gen_array.W
+        ly, top, n = self._build(ring)
+        px, py = self._pitch(ly)
+        m3 = db.Region(top.begin_shapes_rec(ly.layer(*gen_array.M[3]))).merged()
+        m4 = db.Region(top.begin_shapes_rec(ly.layer(*gen_array.M[4]))).merged()
+        v3 = db.Region(top.begin_shapes_rec(ly.layer(*gen_array.V[3])))
+        for name, trk in self.TRACKS:
+            t = getattr(gen_array, trk)
+            for i in range(ring, n - ring):
+                x = i * px + t
+                strip = db.Region(db.Box(x - 1, -6000, x + 1, 10**7))   # above the driver rows
+                polys = list((m3 & strip).merged().each())
+                self.assertEqual(len(polys), 1, f"RING={ring} {name} col {i}: {len(polys)} M3 spans")
+                cuts = list((v3 & strip).each())
+                self.assertTrue(cuts, f"RING={ring} {name} col {i}: no Via3 cut")
+                span = polys[0].bbox()
+                if name in ("vbn", "iref"):
+                    self.assertLessEqual(span.bottom, ring * py - 600)
+                else:
+                    self.assertGreaterEqual(span.top, (n - ring) * py - 600)
+                for c in cuts:
+                    cb = c.bbox()
+                    self.assertTrue(span.contains(cb.p1) and span.contains(cb.p2))
+                    cut_r = db.Region(cb)
+                    self.assertTrue((cut_r - m3).is_empty())
+                    self.assertTrue((cut_r - m4).is_empty())
+        for name, trk in self.TRACKS[2:]:
+            t = getattr(gen_array, trk)
+            y = gen_array.RAIL_BOT[name]
+            want = db.Box(ring * px + t - W // 2, y - W // 2,
+                          (n - 1 - ring) * px + t + W // 2, y + W // 2)
+            rails = [s.box for s in top.shapes(ly.layer(*gen_array.M[4])).each()
+                     if s.is_box() and s.box.center().y == y]
+            self.assertIn(want, rails, f"RING={ring} {name} collector extent")
+            texts = [s.text for s in top.shapes(ly.layer(gen_array.M[4][0], gen_array.LABEL_DT)).each()
+                     if s.is_text() and s.text.string == name]
+            self.assertEqual(len(texts), 1)
+            pt = db.Point(texts[0].x, texts[0].y)
+            self.assertTrue(want.contains(pt), f"RING={ring} {name} label {pt} off its collector")
+            self.assertEqual(texts[0].x, (ring + 1) * px + t)
+            self.assertEqual(texts[0].y, y)
+
+    def test_ring_2(self):
+        self._check_ring(2)
+
+    def test_ring_3(self):
+        self._check_ring(3)
+
+    def test_ring_1_label_coordinates_unchanged(self):
+        ly, top, _ = self._build(1)
+        px, _ = self._pitch(ly)
+        got = {s.text.string: (s.text.x, s.text.y)
+               for s in top.shapes(ly.layer(gen_array.M[4][0], gen_array.LABEL_DT)).each()
+               if s.is_text() and s.text.string in ("outp", "outn")}
+        self.assertEqual(got["outp"], (2 * px + gen_array.TRK_OUTP, gen_array.RAIL_BOT["outp"]))
+        self.assertEqual(got["outn"], (2 * px + gen_array.TRK_OUTN, gen_array.RAIL_BOT["outn"]))
+
+
 if __name__ == "__main__":
     unittest.main()
