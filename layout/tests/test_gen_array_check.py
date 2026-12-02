@@ -156,6 +156,21 @@ class TestArrayReadBack(unittest.TestCase):
                 self.assertEqual([e for e in errors if e.startswith("pair ")], [
                     "pair (7, 56) is not point-symmetric about the array centre"])
 
+    def test_absent_cell_reports_diagnostics_and_continues(self):
+        db = gen_array.db
+        top = self.layout.top_cell()
+        first = next(i for i in top.each_inst() if i.cell.name == "elem_t00")
+        other = next(i for i in top.each_inst() if i.cell.name == "elem_t02")
+        first.delete()
+        other.transform(db.Trans(db.Vector(1000, 0)))
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "array.gds"
+            top.write(str(path))
+            errors = gen_array.read_back(path, self.table)
+        self.assertTrue(any(e.startswith("elem_t00 (position 0): at None") for e in errors))
+        self.assertIn("pair (7, 56) is not point-symmetric about the array centre", errors)
+        self.assertIn("elem_t00: cell is missing from the stream", errors)
+
     def test_array_of_units_preserves_counts_and_routing(self):
         db = gen_array.db
         element = self.layout.cell("elem_t00")

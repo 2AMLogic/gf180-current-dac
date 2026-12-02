@@ -820,6 +820,9 @@ def read_back_routing(ly: db.Layout, top: db.Cell, table: dict, g: Geom) -> list
     routed = 0
     for name in groups:
         cell = ly.cell(name)
+        if cell is None:
+            errs.append(f"{name}: cell is missing from the stream")
+            continue
         units = sorted((p.x // g.px, p.y // g.py)
                        for inst in cell.each_inst() if inst.cell.name == "unit_cell"
                        for p in placement_origins(inst))
