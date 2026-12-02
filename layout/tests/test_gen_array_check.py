@@ -9,8 +9,10 @@ Verify with `python3 -s -m unittest layout.tests.test_gen_array_check`.
 import importlib.util
 import json
 import tempfile
+import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -95,6 +97,30 @@ class TestReadPin(unittest.TestCase):
             path.write_text("{not json")
             with self.assertRaises(SystemExit):
                 gen_array.read_pin(path)
+
+
+class TestDriveNetsB0Slot(unittest.TestCase):
+    def _b0_nets(self, g):
+        table = gen_array.table_from_order(list(range(gen_array.SIDE * gen_array.SIDE)))
+        drv = {"x_sp": 100, "x_sn": 200}
+        nets = gen_array.drive_nets(table, g, drv, dx=1000, per_row=34)
+        return {n["kind"]: n for n in nets if n["k"] == gen_array.N_UNARY}
+
+    def test_b0_slot_tracks_pin_column(self):
+        g = types.SimpleNamespace(px=27880, py=20000, y_sp=1000, y_sn=2000)
+        base = self._b0_nets(g)
+        col, row = gen_array.GROUP_PIN["elem_b0"]
+        for delta in (1, -1):
+            with mock.patch.dict(gen_array.GROUP_PIN, {"elem_b0": (col + delta, row)}):
+                shifted = self._b0_nets(g)
+            for kind in ("sp", "sn"):
+                self.assertEqual(shifted[kind]["xp"] - base[kind]["xp"], delta * g.px)
+                self.assertEqual(shifted[kind]["xt"] - base[kind]["xt"], delta * g.px)
+                self.assertGreater(shifted[kind]["xt"], shifted[kind]["xp"])
+                self.assertEqual(
+                    shifted[kind]["xt"] - shifted[kind]["xp"],
+                    base[kind]["xt"] - base[kind]["xp"],
+                )
 
 
 if __name__ == "__main__":
