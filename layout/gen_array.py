@@ -627,15 +627,15 @@ def build(table: dict) -> db.Layout:
         for i in range(n):
             x = i * px + t
             if RING <= i < n - RING:
-                ink.v(top, 3, x, (n - 1) * py - 700, y + W // 2)      # through the top ring row
+                ink.v(top, 3, x, (n - RING) * py - 700, y + W // 2)   # through the top ring rows
             if i < IREF_MIRROR_UNITS or RING <= i < n - RING:
                 ink.cut(top, 3, x, y)
     for name, t in (("outp", TRK_OUTP), ("outn", TRK_OUTN)):
         y = RAIL_BOT[name]
-        ink.h(top, 4, px + t - W // 2, (n - 2) * px + t + W // 2, y)
+        ink.h(top, 4, RING * px + t - W // 2, (n - 1 - RING) * px + t + W // 2, y)
         for i in range(RING, n - RING):
             x = i * px + t
-            ink.v(top, 3, x, y - W // 2, py - 500)                    # through the bottom ring row
+            ink.v(top, 3, x, y - W // 2, RING * py - 500)             # through the bottom ring rows
             ink.cut(top, 3, x, y)
     for yr, ya, yb in ((y_edge + RAIL_TOP["vss"], (n - 1) * py - 700, None),
                        (RAIL_BOT["vss"], None, -500)):
@@ -712,8 +712,8 @@ def build(table: dict) -> db.Layout:
         ink.label(top, 3, PIN_NAMES[5 + k], c * dx + info["x_d"], rows_y[r] + info["y_d"])
     ink.label(top, 4, "iref", 2 * px, y_edge + RAIL_TOP["iref"])
     ink.label(top, 4, "vss", 2 * px, y_edge + RAIL_TOP["vss"])
-    ink.label(top, 4, "outp", 2 * px + TRK_OUTP, RAIL_BOT["outp"])
-    ink.label(top, 4, "outn", 2 * px + TRK_OUTN, RAIL_BOT["outn"])
+    ink.label(top, 4, "outp", (RING + 1) * px + TRK_OUTP, RAIL_BOT["outp"])
+    ink.label(top, 4, "outn", (RING + 1) * px + TRK_OUTN, RAIL_BOT["outn"])
     ink.label(top, 3, "vdd", STRAP_VDD, rows_y[0] + info["y_vdd"])
     ly.top_cell()  # asserts a single top
     return ly
