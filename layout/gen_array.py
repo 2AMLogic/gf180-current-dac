@@ -749,9 +749,12 @@ def read_back(path: Path, table: dict) -> list[str]:
     placed = {}
     for inst in top.each_inst():
         placed.setdefault(inst.cell.name, []).append((inst.trans.disp.x, inst.trans.disp.y))
+    at = {}  # site id -> measured position, for sites placed exactly once
     for s in table["sites"]:
         got = placed.get(s["cell"])
         want = ((RING + EL * s["col"]) * px, (RING + EL * s["row"]) * py)
+        if got is not None and len(got) == 1:
+            at[s["site"]] = got[0]
         if got != [want]:
             errs.append(f"{s['cell']} (position {s['position']}): at {got}, table says {want}")
     dummies = placed.get("dummy_cell", [])
@@ -764,13 +767,11 @@ def read_back(path: Path, table: dict) -> list[str]:
     cx, cy = (n - 1) * px, (n - 1) * py
     if {(cx - x, cy - y) for x, y in dummies} != set(dummies):
         errs.append("dummy ring is not point-symmetric")
-    elem = {s["cell"]: placed[s["cell"]][0] for s in table["sites"] if s["cell"] in placed}
     ex, ey = (EL - 1) * px, (EL - 1) * py
     for a, b in zip(table["order"][0::2], table["order"][1::2]):
-        sa = next(s for s in table["sites"] if s["site"] == a)["cell"]
-        sb = next(s for s in table["sites"] if s["site"] == b)["cell"]
-        xa, ya = elem[sa]
-        xb, yb = elem[sb]
+        if a not in at or b not in at:
+            continue  # missing or ambiguous placement is already reported above
+        (xa, ya), (xb, yb) = at[a], at[b]
         if (xa + xb + ex, ya + yb + ey) != (cx, cy):
             errs.append(f"pair ({a}, {b}) is not point-symmetric about the array centre")
     # flat instance counts
