@@ -2,6 +2,11 @@
 
 Chronological record of merged PRs and closed issues. Maintained by the Guide role; newest first.
 
+### 2026-12-02
+
+- **PR #202**: fix: derive b0 M5 routing slot from mapped pin column
+- **Issue #201** (closed): Derive the b0 routing slot from its mapped pin column
+
 ### 2026-12-01
 
 - **PR #190**: chore(loom): resync installed Loom to v0.20.59
