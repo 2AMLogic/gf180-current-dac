@@ -734,6 +734,12 @@ def sha(path: Path) -> str:
 
 # ------------------------------------------------------------------ checks
 
+def placement_origins(inst: db.Instance):
+    """Yield the origin of each physical placement in a cell reference."""
+    for trans in inst.cell_inst.each_cplx_trans():
+        yield trans.disp
+
+
 def read_back(path: Path, table: dict) -> list[str]:
     """Compare the stream itself against the table; return problems."""
     errs = []
@@ -748,10 +754,13 @@ def read_back(path: Path, table: dict) -> list[str]:
     px, py = g.px, g.py
     placed = {}
     for inst in top.each_inst():
-        placed.setdefault(inst.cell.name, []).append((inst.trans.disp.x, inst.trans.disp.y))
+        placed.setdefault(inst.cell.name, []).extend((p.x, p.y) for p in placement_origins(inst))
+    at = {}  # site id -> measured position, for sites placed exactly once
     for s in table["sites"]:
         got = placed.get(s["cell"])
         want = ((RING + EL * s["col"]) * px, (RING + EL * s["row"]) * py)
+        if got is not None and len(got) == 1:
+            at[s["site"]] = got[0]
         if got != [want]:
             errs.append(f"{s['cell']} (position {s['position']}): at {got}, table says {want}")
     dummies = placed.get("dummy_cell", [])
@@ -764,13 +773,11 @@ def read_back(path: Path, table: dict) -> list[str]:
     cx, cy = (n - 1) * px, (n - 1) * py
     if {(cx - x, cy - y) for x, y in dummies} != set(dummies):
         errs.append("dummy ring is not point-symmetric")
-    elem = {s["cell"]: placed[s["cell"]][0] for s in table["sites"] if s["cell"] in placed}
     ex, ey = (EL - 1) * px, (EL - 1) * py
     for a, b in zip(table["order"][0::2], table["order"][1::2]):
-        sa = next(s for s in table["sites"] if s["site"] == a)["cell"]
-        sb = next(s for s in table["sites"] if s["site"] == b)["cell"]
-        xa, ya = elem[sa]
-        xb, yb = elem[sb]
+        if a not in at or b not in at:
+            continue  # missing or ambiguous placement is already reported above
+        (xa, ya), (xb, yb) = at[a], at[b]
         if (xa + xb + ex, ya + yb + ey) != (cx, cy):
             errs.append(f"pair ({a}, {b}) is not point-symmetric about the array centre")
     # flat instance counts
@@ -778,10 +785,11 @@ def read_back(path: Path, table: dict) -> list[str]:
     def walk(cell, mult=1):
         for inst in cell.each_inst():
             nm = inst.cell.name
+            copies = mult * inst.size()
             if nm in counts:
-                counts[nm] += mult
+                counts[nm] += copies
             else:
-                walk(inst.cell, mult)
+                walk(inst.cell, copies)
     walk(top)
     if counts["unit_cell"] != N_LIVE_UNITS:
         errs.append(f"{counts['unit_cell']} unit cells, expected {N_LIVE_UNITS}")
@@ -812,8 +820,12 @@ def read_back_routing(ly: db.Layout, top: db.Cell, table: dict, g: Geom) -> list
     routed = 0
     for name in groups:
         cell = ly.cell(name)
-        units = sorted((inst.trans.disp.x // g.px, inst.trans.disp.y // g.py)
-                       for inst in cell.each_inst() if inst.cell.name == "unit_cell")
+        if cell is None:
+            errs.append(f"{name}: cell is missing from the stream")
+            continue
+        units = sorted((p.x // g.px, p.y // g.py)
+                       for inst in cell.each_inst() if inst.cell.name == "unit_cell"
+                       for p in placement_origins(inst))
         boxes2 = {(b.left, b.bottom, b.right, b.top) for b in
                   (s.box for s in cell.shapes(m2).each() if s.is_box())}
         boxes3 = {(b.left, b.bottom, b.right, b.top) for b in
