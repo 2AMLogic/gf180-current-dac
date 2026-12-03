@@ -279,6 +279,7 @@ class Ink:
 # switch row draws. Consecutive entries are at least 2 * W apart.
 TRK_VBN, TRK_OUTP, TRK_OUTN, TRK_IREF = 15000, 16200, 17400, 18600
 XSPV, XSNV = 9000, 10200          # element-level sp / sn M3 (join and pin) x in a unit
+Y_VSS_BUS = 11480
 
 
 class Geom:
@@ -305,7 +306,7 @@ def mid10(a: int, b: int) -> int:
     return (a + b) // 2 // 10 * 10
 
 
-def wire_cs_cas(ink: Ink, c: db.Cell, g: Geom, cs: Dev, cas: Dev, mode: str,
+def wire_cs_cas(ink: Ink, c: db.Cell, cs: Dev, cas: Dev, mode: str,
                 trk: dict[str, int]) -> None:
     """Wiring of the current source and cascode: n1, tap rails, vbn / iref / vss."""
     # n1 = cs drain to cas source, M1 only: up the cs drain, across the corridor, up to the cas source
@@ -323,14 +324,12 @@ def wire_cs_cas(ink: Ink, c: db.Cell, g: Geom, cs: Dev, cas: Dev, mode: str,
     ink.box(c, 1, cas.BR.left, cas.BR.bottom, cas.TR.right, cas.TR.top)      # C
     # vss tracks over the rails (A and, in a unit, D and E are drawn by the caller)
     ink.stack(c, cx(cs.S), cy(cs.S), 1, 3)
-    ink.stack(c, cx(cs.BR), (cs.BR.top + cs.TR.bottom) // 2 // 10 * 10, 1, 3)
+    ink.stack(c, cx(cs.BR), mid10(cs.BR.top, cs.TR.bottom), 1, 3)
     ink.stack(c, cx(cas.BR), mid10(cas.bbox.bottom, cas.bbox.top), 1, 3)
 
-    t_vss_e = trk["vss_e"] if "vss_e" in trk else trk["vss_s"]
-    t_vss_d = trk["vss_d"] if "vss_d" in trk else trk["vss_s"]
     if mode == "dummy":
-        ink.link(c, cx(cs.G), cy(cs.G), t_vss_e)
-        ink.link(c, cx(cas.G), cy(cas.G), t_vss_d)
+        ink.link(c, cx(cs.G), cy(cs.G), trk["vss_e"])
+        ink.link(c, cx(cas.G), cy(cas.G), trk["vss_d"])
     else:
         ink.link(c, cx(cs.G), cy(cs.G), trk["vbn"])
         ink.link(c, cx(cas.G), cy(cas.G), trk["iref"])
@@ -386,21 +385,19 @@ def make_unit(ink: Ink, lib: Lib, g: Geom, name: str, mode: str) -> db.Cell:
     # tap rail A runs up the left edge of all three rows
     ink.box(c, 1, cs.BL.left, cs.BL.bottom, sw1.TL.right, sw1.TL.top)
     ink.stack(c, cx(cs.BL), mid10(cas.bbox.bottom, cas.bbox.top), 1, 3)
-    wire_cs_cas(ink, c, g, cs, cas, mode, trk)
+    wire_cs_cas(ink, c, cs, cas, mode, trk)
     wire_sw(ink, c, g, sw1, sw2, cas, mode, trk)
-    tracks = [trk[k] for k in ("vss_a", "vss_s", "vss_d", "vss_c", "vss_e", "vss_b")]
-    if mode == "unit":
-        tracks += [TRK_VBN, TRK_OUTP, TRK_OUTN, TRK_IREF]
+    vss_tracks = [trk[k] for k in ("vss_a", "vss_s", "vss_d", "vss_c", "vss_e", "vss_b")]
+    tracks = vss_tracks + ([TRK_VBN, TRK_OUTP, TRK_OUTN, TRK_IREF] if mode == "unit" else [])
     xs = sorted(tracks)
     if any(b - a < 2 * W for a, b in zip(xs, xs[1:])):
         raise SystemExit("unit M3 tracks closer than 2 * W")
     for x in tracks:
         ink.v(c, 3, x, -EXT, g.uh + EXT)
     # one M2 bus ties the six vss tracks (and, through the extension, the row)
-    y_bus = 11480
-    ink.h(c, 2, -EXT, g.uw + EXT, y_bus)
-    for k in ("vss_a", "vss_s", "vss_d", "vss_c", "vss_e", "vss_b"):
-        ink.cut(c, 2, trk[k], y_bus)
+    ink.h(c, 2, -EXT, g.uw + EXT, Y_VSS_BUS)
+    for x in vss_tracks:
+        ink.cut(c, 2, x, Y_VSS_BUS)
     return c
 
 
@@ -411,16 +408,16 @@ def make_bias(ink: Ink, lib: Lib, g: Geom) -> db.Cell:
         x = k * g.px
         cs = lib.place(c, "prim_cs", x, 0)
         cas = lib.place(c, "prim_cas", x, g.y1)
-        trk = {"vss_s": cx(cs.S), "vbn": x + TRK_VBN, "iref": x + TRK_IREF}
+        trk = {"vbn": x + TRK_VBN, "iref": x + TRK_IREF}
         ink.box(c, 1, cs.BL.left, cs.BL.bottom, cas.TL.right, cas.TL.top)
         ink.stack(c, cx(cs.BL), mid10(cas.bbox.bottom, cas.bbox.top), 1, 3)
-        wire_cs_cas(ink, c, g, cs, cas, "pair", trk)
+        wire_cs_cas(ink, c, cs, cas, "pair", trk)
         tops = [cx(cs.BL), cx(cs.S), cx(cs.BR), cx(cas.BR), trk["vbn"], trk["iref"]]
         for t in tops:
             ink.v(c, 3, t, -EXT, cas.bbox.top + EXT)
         for t in tops[:4]:
-            ink.cut(c, 2, t, 11480)
-        ink.h(c, 2, x - EXT, x + g.uw + EXT, 11480)
+            ink.cut(c, 2, t, Y_VSS_BUS)
+        ink.h(c, 2, x - EXT, x + g.uw + EXT, Y_VSS_BUS)
     return c
 
 
@@ -470,8 +467,8 @@ def make_driver(ink: Ink, lib: Lib, g: Geom) -> tuple[db.Cell, dict]:
         "width": width, "height": c.bbox().height(),
         "x_d": cx(cols[0][0].G), "y_d": 12000,
         "x_sp": cx(cols[1][1].D), "x_sn": cx(cols[2][1].D),
-        "y_out_top": cy(cols[1][1].D) // 10 * 10 + PAD // 2,
-        "y_out_bot": cy(cols[1][0].D) // 10 * 10 - PAD // 2,
+        "y_out_top": cy(cols[1][1].D) // 10 * 10,
+        "y_out_bot": cy(cols[1][0].D) // 10 * 10,
         "y_vss": y_vss, "y_vdd": y_vdd,
     }
     return c, info
@@ -483,7 +480,7 @@ def join_group(ink: Ink, c: db.Cell, g: Geom, units: list[tuple[int, int]],
                pin: tuple[int, int]) -> None:
     """Join the sp / sn rows of a group's units and draw the pin pads at `pin`."""
     us = set(units)
-    for kind, y, xv in (("sp", g.y_sp, XSPV), ("sn", g.y_sn, XSNV)):
+    for y, xv in ((g.y_sp, XSPV), (g.y_sn, XSNV)):
         for i, j in sorted(us):
             if (i + 1, j) in us:
                 ink.box(c, 2, i * g.px + g.uw - 100, y + j * g.py - W // 2,
@@ -540,8 +537,8 @@ def drive_nets(table: dict, g: Geom, drv: dict, dx: int, per_row: int) -> list[d
         for kind in ("sp", "sn"):
             xp, yp = pin_xy(g, origin, unit, kind)
             nets.append({"k": k, "kind": kind, "row": k // per_row, "col": pos["col"],
-                         "erow": pos["row"], "xo": xo,
-                         "x_d": xo + drv["x_" + kind], "xp": xp, "yp": yp, "unit": unit})
+                         "erow": pos["row"], "x_d": xo + drv["x_" + kind],
+                         "xp": xp, "yp": yp, "unit": unit})
     for col in range(SIDE):
         mine = sorted((n for n in nets if n["col"] == col),
                       key=lambda n: (n["erow"], n["k"], n["kind"]))
@@ -637,15 +634,13 @@ def build(table: dict) -> db.Layout:
             x = i * px + t
             ink.v(top, 3, x, y - W // 2, RING * py - 500)             # through the bottom ring rows
             ink.cut(top, 3, x, y)
-    for yr, ya, yb in ((y_edge + RAIL_TOP["vss"], (n - 1) * py - 700, None),
-                       (RAIL_BOT["vss"], None, -500)):
+    y_vss_top, y_vss_bot = y_edge + RAIL_TOP["vss"], RAIL_BOT["vss"]
+    for yr, y_in, y_out in ((y_vss_top, (n - 1) * py - 700, y_vss_top + W // 2),
+                            (y_vss_bot, -500, y_vss_bot - W // 2)):
         ink.h(top, 4, STRAP_VSS - W // 2, last + trk_vss_s + W // 2, yr)
         for i in range(n):
             x = i * px + trk_vss_s
-            if ya is not None:
-                ink.v(top, 3, x, ya, yr + W // 2)
-            else:
-                ink.v(top, 3, x, yr - W // 2, yb)
+            ink.v(top, 3, x, y_in, y_out)
             ink.cut(top, 3, x, yr)
 
     # --- bias block above the array, its tracks reach the same rails
@@ -693,9 +688,9 @@ def build(table: dict) -> db.Layout:
         ink.h(top, 4, xt, xd, yn)                     # M4 track to the driver lane
         ink.stack(top, xd, yn, 3, 4)
         if net["row"] == 0:
-            ink.v(top, 3, xd, rows_y[0] + info["y_out_top"] - PAD // 2, yn + W // 2)
+            ink.v(top, 3, xd, rows_y[0] + info["y_out_top"], yn + W // 2)
         else:
-            ink.v(top, 3, xd, yn - W // 2, rows_y[1] + info["y_out_bot"] + PAD // 2)
+            ink.v(top, 3, xd, yn - W // 2, rows_y[1] + info["y_out_bot"])
     # supply straps joining the two driver rows, vss on to the bottom vss rail
     for r in (0, 1):
         ink.h(top, 2, STRAP_VSS - W // 2, -EXT, rows_y[r] + info["y_vss"])
