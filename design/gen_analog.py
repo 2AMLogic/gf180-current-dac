@@ -303,7 +303,8 @@ def files():
         f[OUT / f"elem_{n}.sch"] = element(n)
     f[OUT / "dac_analog.sch"] = top()
     f[OUT / "xschemrc"] = xschemrc()
-    f[INVENTORY] = inventory()
+    schematics = [p.stem for p in f if p.suffix == ".sch"]
+    f[INVENTORY] = inventory(schematics)
     return f
 
 
@@ -341,15 +342,10 @@ append XSCHEM_LIBRARY_PATH :${{PDK_ROOT}}/{variant}/libs.tech/xschem/symbols
 """
 
 
-def schematics():
-    return ["unit_cell", "dummy_cell", "driver", "bias"] + \
-        [f"elem_{n}" for n in [UNITS_PER_UNARY] + BINARY_UNITS] + ["dac_analog"]
-
-
-def inventory():
+def inventory(schematics):
     rel = "design/analog"
     derived = []
-    for n in schematics():
+    for n in schematics:
         argv = ["klt", "netlist", f"{rel}/{n}.sch", "-o", f"{rel}/{n}.spice",
                 "--rcfile", f"{rel}/xschemrc"]
         if n == "dac_analog":
@@ -361,7 +357,7 @@ def inventory():
         })
     sources = ["design/gen_analog.py", "spec/segmentation.py",
                "sim/pdk.json", f"{rel}/xschemrc"] + \
-        [f"{rel}/{n}.sch" for n in schematics()] + \
+        [f"{rel}/{n}.sch" for n in schematics] + \
         [f"{rel}/{n}.sym" for n in SYMS]
     return json.dumps({
         "schema_version": 1,

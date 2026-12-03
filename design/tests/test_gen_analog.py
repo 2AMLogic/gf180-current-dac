@@ -13,14 +13,22 @@ The subcircuit schematics' own port symbols (Sch.sub_pins, issue #174)
 are held to the same contract: their pin names, directions and order must
 restate SYMS, the one table the symbol and the instance wiring draw from.
 
+The Item 1 inventory is held to the output (issue #212): the schematics it
+cites, as sources and as netlist checks, are exactly the .sch files files()
+emits, in insertion order, so an emitted schematic cannot miss its netlist
+check and a schematic that exists only on disk is not cited.
+
 Needs no xschem, PDK or klt: it drives the generator module in memory.
 Verify with `python3 -m unittest design.tests.test_gen_analog`.
 """
 
 import importlib.util
+import json
 import re
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,6 +51,14 @@ PORT_LINE = re.compile(
     r"^C \{devices/(ipin|iopin|opin)\.sym\} -?\d+ -?\d+ 0 0"
     r" \{name=\w+ lab=(\w+)\}$")
 PORT_KIND = {"in": "ipin", "inout": "iopin", "out": "opin"}
+
+
+def cited_schematics(inventory):
+    """(.sch source stems, derived netlist stems) an inventory cites, each
+    in file order."""
+    sources = [Path(s).stem for s in inventory["sources"] if s.endswith(".sch")]
+    derived = [Path(d["path"]).stem for d in inventory["derived"]]
+    return sources, derived
 
 
 def symbol_pins(mod, cell):
@@ -125,6 +141,35 @@ class TestSubcircuitPortsMatchSyms(unittest.TestCase):
                             for pn, d in ([p for p in syms if p[1] != "out"]
                                           + [p for p in syms if p[1] == "out"])]
                 self.assertEqual(ports, expected)
+
+
+class TestInventoryFollowsEmittedSchematics(unittest.TestCase):
+    def test_inventory_cites_the_emitted_schematics_in_order(self):
+        texts = gen_analog.files()
+        emitted = [p.stem for p in texts if p.suffix == ".sch"]
+        sources, derived = cited_schematics(json.loads(texts[gen_analog.INVENTORY]))
+        self.assertEqual(sources, emitted)
+        self.assertEqual(derived, emitted)
+
+    def test_only_the_top_level_netlist_check_takes_block(self):
+        inv = json.loads(gen_analog.files()[gen_analog.INVENTORY])
+        blocked = [d["path"] for d in inv["derived"] if "--block" in d["check"]["argv"]]
+        self.assertEqual(blocked, ["design/analog/dac_analog.spice"])
+
+    def test_inventory_cites_only_the_schematics_it_is_given(self):
+        inv = json.loads(gen_analog.inventory(["unit_cell", "dac_analog"]))
+        sources, derived = cited_schematics(inv)
+        self.assertEqual(sources, ["unit_cell", "dac_analog"])
+        self.assertEqual(derived, ["unit_cell", "dac_analog"])
+
+    def test_a_schematic_on_disk_only_is_not_cited(self):
+        with tempfile.TemporaryDirectory() as td, \
+                mock.patch.object(gen_analog, "OUT", Path(td)):
+            (Path(td) / "stray.sch").write_text("stale\n")
+            texts = gen_analog.files()
+        sources, derived = cited_schematics(json.loads(texts[gen_analog.INVENTORY]))
+        self.assertNotIn("stray", sources)
+        self.assertNotIn("stray", derived)
 
 
 if __name__ == "__main__":
