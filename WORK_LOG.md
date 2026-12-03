@@ -4,6 +4,11 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 
 ## Entries
 
+### 2026-12-03
+
+- **PR #215**: refactor: remove dead routing plumbing in layout/gen_array.py
+- **Issue #213** (closed): Remove dead routing plumbing and restated vss bus coordinate in layout/gen_array.py
+
 ### 2026-12-02
 
 - **PR #205**: refactor: look up measured site positions by id in layout read-back
