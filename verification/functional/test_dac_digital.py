@@ -269,37 +269,17 @@ async def test_one_cycle_latency(dut):
             )
             await FallingEdge(dut.clk)
         else:
-            # DR-0008 schedule: drive `first` at +3 ns, it is captured by the
-            # next edge; drive `second` at that edge +3 ns and check `first`
-            # at +7 ns -- `second` is already presented, so a combinational
-            # path would have followed it; one further edge later `second`
-            # has been captured and is checked in turn.
-            await Timer(DR0008_DRIVE_NS, units="ns")
-            t_first = _drive_dr0008(dut, first, None)
-            await RisingEdge(dut.clk)
-            await Timer(DR0008_DRIVE_NS, units="ns")
-            _drive_dr0008(dut, second, t_first)
-            await Timer(DR0008_CHECK_NS - DR0008_DRIVE_NS, units="ns")
-            await ReadOnly()
-            where = f"with code {second} presented but not yet captured (first {first})"
-            assert _read(dut.t_q, "t_q", where) == expected_thermo(first), (
-                f"t_q followed din within the same cycle {where}"
-            )
-            assert _read(dut.b_q, "b_q", where) == expected_binary(first), (
-                f"b_q followed din within the same cycle {where}"
-            )
-            await RisingEdge(dut.clk)
-            await Timer(DR0008_CHECK_NS, units="ns")
-            await ReadOnly()
-            where = f"one edge after presenting code {second} (first {first})"
-            assert _read(dut.t_q, "t_q", where) == expected_thermo(second), (
-                f"t_q did not update one edge after din {where}"
-            )
-            assert _read(dut.b_q, "b_q", where) == expected_binary(second), (
-                f"b_q did not update one edge after din {where}"
-            )
-            # Re-anchor on the next edge so the following pair's +3 ns drive
-            # stays clear of a rising edge.
+            # The second input is already present at both samples.
+            async for code in _iter_codes(dut, (first, second)):
+                phase = "before" if code == first else "after"
+                where = f"for pair {first} -> {second}, {phase} capture of {second}"
+                assert _read(dut.t_q, "t_q", where) == expected_thermo(code), (
+                    f"t_q mismatch {where}"
+                )
+                assert _read(dut.b_q, "b_q", where) == expected_binary(code), (
+                    f"b_q mismatch {where}"
+                )
+            # Anchor the next pair's +3 ns drive to a rising edge.
             await RisingEdge(dut.clk)
 
 
