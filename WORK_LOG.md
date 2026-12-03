@@ -2,9 +2,15 @@
 
 Chronological record of merged PRs and closed issues. Maintained by the Guide role; newest first.
 
+## Entries
+
 ### 2026-12-02
 
+- **PR #205**: refactor: look up measured site positions by id in layout read-back
+- **PR #207**: fix: derive column-rail ring bridges and output collectors from RING
 - **PR #202**: fix: derive b0 M5 routing slot from mapped pin column
+- **Issue #203** (closed): Simplify layout symmetry read-back so a missing placement reports its site
+- **Issue #204** (closed): Derive the analog column-rail ring bridges and outp/outn span from RING in layout/gen_array.py
 - **Issue #201** (closed): Derive the b0 routing slot from its mapped pin column
 
 ### 2026-12-01
