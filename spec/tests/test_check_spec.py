@@ -19,42 +19,43 @@ GOOD_SPEC = """# s
 REC = "# 0001\n\n- **Status**: proposed\n- **Date**: d\n"
 
 
-def build(spec=GOOD_SPEC, rec=REC, readme="0001-x.md", name="0001-x.md"):
-    d = Path(tempfile.mkdtemp())
-    (d / "decision-records").mkdir()
-    (d / "target-spec.md").write_text(spec)
-    (d / "README.md").write_text(readme)
-    if rec is not None:
-        (d / "decision-records" / name).write_text(rec)
-    return d
-
-
 class Check(unittest.TestCase):
+    def _build(self, spec=GOOD_SPEC, rec=REC, readme="0001-x.md", name="0001-x.md"):
+        repo = tempfile.TemporaryDirectory()
+        self.addCleanup(repo.cleanup)
+        spec_dir = Path(repo.name) / "spec"
+        (spec_dir / "decision-records").mkdir(parents=True)
+        (spec_dir / "target-spec.md").write_text(spec)
+        (spec_dir / "README.md").write_text(readme)
+        if rec is not None:
+            (spec_dir / "decision-records" / name).write_text(rec)
+        return spec_dir
+
     def test_pass(self):
-        self.assertEqual(check_spec.check(build()), [])
+        self.assertEqual(check_spec.check(self._build()), [])
 
     def test_empty_cell(self):
         bad = GOOD_SPEC.replace("| A | 1 | 2 | 3 | c | PVT |", "| A | 1 | 2 | 3 | c |  |")
-        self.assertTrue(any("six non-empty" in e for e in check_spec.check(build(spec=bad))))
+        self.assertTrue(any("six non-empty" in e for e in check_spec.check(self._build(spec=bad))))
 
     def test_missing_record(self):
-        errs = check_spec.check(build(rec=None))
+        errs = check_spec.check(self._build(rec=None))
         self.assertTrue(any("missing record" in e for e in errs))
 
     def test_bad_status(self):
-        errs = check_spec.check(build(rec="# x\n- **Status**: maybe\n"))
+        errs = check_spec.check(self._build(rec="# x\n- **Status**: maybe\n"))
         self.assertTrue(any("Status" in e for e in errs))
 
     def test_gap_in_numbering(self):
-        errs = check_spec.check(build(name="0002-x.md", readme="0002-x.md"))
+        errs = check_spec.check(self._build(name="0002-x.md", readme="0002-x.md"))
         self.assertTrue(any("contiguous" in e for e in errs))
 
     def test_missing_index_row(self):
-        errs = check_spec.check(build(readme="empty"))
+        errs = check_spec.check(self._build(readme="empty"))
         self.assertTrue(any("index row" in e for e in errs))
 
     def _req(self, row):
-        d = build(readme="0001-x.md requirements.md PROPOSED")
+        d = self._build(readme="0001-x.md requirements.md PROPOSED")
         (d / "requirements.md").write_text(
             "## 2. Sources\n| ID | S | C | A | L |\n|---|---|---|---|---|\n| S1 | a | b | c | d |\n"
             "## 3. Requirements\n| ID | Item | Value | Class | Source |\n|---|---|---|---|---|\n"
@@ -75,7 +76,7 @@ class Check(unittest.TestCase):
         self.assertTrue(any("unknown source" in e for e in self._req("| R1 | i | v | requirement | S9 |")))
 
     def _sens(self, row, extra="identified test scenarios, not measured, assumed-model yield"):
-        d = build(readme="0001-x.md sensitivity-plan.md PROPOSED")
+        d = self._build(readme="0001-x.md sensitivity-plan.md PROPOSED")
         (d / "sensitivity-plan.md").write_text(
             extra + "\n## 3. Sensitivity matrix\n| ID | A | V | Q | E | U |\n|---|---|---|---|---|---|\n"
             + row + "\n## 4. x\n")
@@ -92,7 +93,7 @@ class Check(unittest.TestCase):
         self.assertTrue(any("qualification" in e for e in errs))
 
     def _iface(self, row, text_extra=""):
-        d = build(readme="0001-x.md interface-evidence.md PROPOSED")
+        d = self._build(readme="0001-x.md interface-evidence.md PROPOSED")
         (d / "interface-evidence.md").write_text(
             text_extra + "\n## 2. Interface table\n| ID | I | N | P | S | St |\n|---|---|---|---|---|---|\n"
             + row + "\n## 3. x\n")
@@ -112,19 +113,16 @@ class Check(unittest.TestCase):
         self.assertTrue(any("six" in e for e in self._iface("| I1 | i | n | p | @abcdef0 |  |")))
 
     def test_iface_lock_pin_named(self):
-        d = build(readme="0001-x.md interface-evidence.md PROPOSED")
+        d = self._build(readme="0001-x.md interface-evidence.md PROPOSED")
         (d / "interface-evidence.md").write_text(
             "## 2. Interface table\n| ID | I | N | P | S | St |\n|---|---|---|---|---|---|\n"
             "| I1 | i | n | p | @abcdef0 | shown |\n## 3. x\n")
         (d.parent / "reuse.lock.json").write_text(
             '{"edges": [{"name": "x", "commit": "0123456789abcdef"}]}')
-        try:
-            self.assertTrue(any("not named" in e for e in check_spec.check(d)))
-        finally:
-            (d.parent / "reuse.lock.json").unlink()
+        self.assertTrue(any("not named" in e for e in check_spec.check(d)))
 
     def _val(self, row, outcome="pending", review=True, readme="validation-plan.md reviews/0001-engineering-and-market.md"):
-        d = build(readme="0001-x.md PROPOSED " + readme)
+        d = self._build(readme="0001-x.md PROPOSED " + readme)
         (d / "validation-plan.md").write_text(
             "99.92 % assumed-model yield\n## 2. Validation items\n| ID | Q | E | R | Caps | Stop | Status |\n"
             "|---|---|---|---|---|---|---|\n" + row + "\n## 3. x\n")
