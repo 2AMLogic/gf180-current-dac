@@ -6,7 +6,9 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 
 ### 2026-12-03
 
+- **PR #216**: refactor: derive Item 1 inventory schematics from emitted .sch keys
 - **PR #215**: refactor: remove dead routing plumbing in layout/gen_array.py
+- **Issue #212** (closed): Derive the analog netlist inventory from the schematics the generator emits
 - **Issue #213** (closed): Remove dead routing plumbing and restated vss bus coordinate in layout/gen_array.py
 
 ### 2026-12-02
