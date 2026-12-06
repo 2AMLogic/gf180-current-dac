@@ -4,6 +4,11 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 
 ## Entries
 
+### 2026-12-05
+
+- **PR #236**: chore(loom): resync installed Loom to v0.20.92
+- **PR #233**: chore(loom): resync installed Loom to v0.20.87
+
 ### 2026-12-03
 
 - **PR #224**: refactor: reuse DR-0008 timing in the decoder latency test
