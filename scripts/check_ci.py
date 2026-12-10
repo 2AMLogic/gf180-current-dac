@@ -177,37 +177,17 @@ def _fetch_all_items():
         page += 1
 
 
-_ITEMS = None
-_ITEMS_ERROR = None
-
-
-def _fetch_item(number):
-    """Resolve one item: (kind, title), or None when it does not exist.
-
-    The item map is fetched once per process and memoized in `_ITEMS`
-    (issue #116): O(pages) requests per run, not one per distinct
-    citation. A failed walk is memoized too, in `_ITEMS_ERROR`, so the
-    listing is attempted at most once per process — during a rate-limit
-    outage each further citation must not hammer the forge again. A
-    number absent from the map answers None; anything else (no slug,
-    rate limit, network down) raises, so a token-carrying run can never
-    silently pass.
-    """
-    global _ITEMS, _ITEMS_ERROR
-    if _ITEMS_ERROR is not None:
-        raise _ITEMS_ERROR
-    if _ITEMS is None:
-        try:
-            _ITEMS = _fetch_all_items()
-        except Exception as exc:
-            _ITEMS_ERROR = exc
-            raise
-    return _ITEMS.get(number)
-
-
 def check_work_log(errors, resolve=None, path=None):
     """Every WORK_LOG.md citation resolves to a real item of the same kind
-    and title (issue #113). `resolve` is injectable so tests stub the forge."""
+    and title (issue #113).
+
+    `resolve(number)` is injectable so tests stub the forge; it is called
+    once per distinct cited number. The default path fetches one paginated
+    listing per call and answers every number from that map (issue #116).
+    Nothing outlives the call (issue #146): a failed walk is reported at
+    each citation, its pages are not retried, and the next call fetches
+    again.
+    """
     doc = Path(path) if path is not None else ROOT / WORK_LOG
     try:
         text = doc.read_text()
@@ -217,7 +197,6 @@ def check_work_log(errors, resolve=None, path=None):
     if not os.environ.get("GITHUB_TOKEN"):
         print(f"SKIP   {WORK_LOG} citations (GITHUB_TOKEN not set)")
         return
-    resolve = resolve or _fetch_item
     cites = []
     for line_no, line in enumerate(text.splitlines(), 1):
         for m in CITE_RE.finditer(line):
@@ -232,6 +211,17 @@ def check_work_log(errors, resolve=None, path=None):
             "the citation extractor sees nothing to check"
         )
         return
+    if resolve is None:
+        try:
+            items = _fetch_all_items()
+        except Exception as exc:
+            for line_no, kind, number, _ in cites:
+                errors.append(
+                    f"{WORK_LOG}:{line_no}: {kind} #{number}: "
+                    f"forge lookup failed: {exc}"
+                )
+            return
+        resolve = items.get
     cache = {}
     before = len(errors)
     for line_no, kind, number, title in cites:

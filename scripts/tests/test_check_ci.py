@@ -161,16 +161,15 @@ class TestWorkLogGate(unittest.TestCase):
 
     def test_no_token_is_explicit_skip(self):
         del os.environ["GITHUB_TOKEN"]
-        failing = StubResolver()
-        failing.__call__ = lambda number: (_ for _ in ()).throw(
-            AssertionError("resolver must not run without a token"))
         errors = []
         self.path.write_text("- **PR #1**: feat: real pull request title\n")
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            check_ci.check_work_log(errors, resolve=failing, path=self.path)
+            check_ci.check_work_log(errors, resolve=self.resolver,
+                                    path=self.path)
         self.assertEqual(errors, [])
         self.assertIn("SKIP", out.getvalue())
+        self.assertEqual(self.resolver.calls, [])
 
     def test_resolver_failure_is_an_error_not_a_skip(self):
         errors = []
@@ -233,12 +232,14 @@ def _response(payload):
 
 
 class TestDefaultResolver(unittest.TestCase):
-    """The default resolver `_fetch_item`: paginated, memoized (issue #116).
+    """The default path of `check_work_log`: one paginated listing
+    (issue #116).
 
-    The resolver fetches one paginated `issues?state=all` listing per
-    process and answers later numbers from the map, so a run costs
-    O(pages) requests no matter how many distinct numbers WORK_LOG.md
-    cites. urlopen is mocked; no test here touches the network.
+    Each call fetches one paginated `issues?state=all` listing and answers
+    every number from that map, so a check costs O(pages) requests no
+    matter how many distinct numbers WORK_LOG.md cites. Nothing is kept
+    past the call (issue #146). urlopen is mocked; no test here touches the
+    network.
     """
 
     def setUp(self):
@@ -256,13 +257,6 @@ class TestDefaultResolver(unittest.TestCase):
         self._stdout = contextlib.redirect_stdout(io.StringIO())
         self._stdout.__enter__()
         self.addCleanup(self._stdout.__exit__, None, None, None)
-        # Each test starts with a cold per-process memo.
-        self._saved_items = check_ci._ITEMS
-        check_ci._ITEMS = None
-        self.addCleanup(setattr, check_ci, "_ITEMS", self._saved_items)
-        self._saved_error = check_ci._ITEMS_ERROR
-        check_ci._ITEMS_ERROR = None
-        self.addCleanup(setattr, check_ci, "_ITEMS_ERROR", self._saved_error)
         self.urlopen_calls = []
         patcher = unittest.mock.patch.object(
             check_ci.urllib.request, "urlopen", side_effect=self._fake_urlopen)
@@ -321,9 +315,8 @@ class TestDefaultResolver(unittest.TestCase):
             return self._fake_urlopen(req, timeout)
 
         check_ci.urllib.request.urlopen.side_effect = failing
-        # Two distinct citations: the failed walk is memoized, so the
-        # second citation re-raises without walking again — 2 requests,
-        # not 4.
+        # Two distinct citations: the failed walk is reported at each one
+        # and its pages are not retried — 2 requests, not 4.
         errors = []
         self.run_gate(errors, "- **Issue #2** (closed): item 2\n"
                               "- **Issue #99** (closed): item 99\n")
@@ -333,6 +326,57 @@ class TestDefaultResolver(unittest.TestCase):
         self.assertEqual(len(self.urlopen_calls), 2)
         self.assertIn("page=1", self.urlopen_calls[0])
         self.assertIn("page=2", self.urlopen_calls[1])
+
+    def test_failed_listing_does_not_outlive_its_check(self):
+        # One listing per check, not per process (issue #146): the walk
+        # fails once, then the next check in the same process fetches again.
+        fail_next = [True]
+
+        def failing_once(req, timeout=None):
+            url = req.get_full_url()
+            if fail_next[0] and "page=2" in url:
+                fail_next[0] = False
+                self.urlopen_calls.append(url)
+                raise check_ci.urllib.error.HTTPError(
+                    url, 403, "rate limited", None, None)
+            return self._fake_urlopen(req, timeout)
+
+        check_ci.urllib.request.urlopen.side_effect = failing_once
+        errors = []
+        self.run_gate(errors, "- **Issue #2** (closed): item 2\n")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("forge lookup failed", errors[0])
+        errors = []
+        self.run_gate(errors, "- **Issue #2** (closed): item 2\n")
+        self.assertEqual(errors, [])
+        # Two pages per check: the second check walks the listing again.
+        self.assertEqual(len(self.urlopen_calls), 4)
+
+    def test_successful_listing_does_not_outlive_its_check(self):
+        # The success half of the old per-process cache is gone too
+        # (issue #146): the next check fetches its own listing after a
+        # good walk.
+        errors = []
+        self.run_gate(errors, "- **Issue #2** (closed): item 2\n")
+        self.run_gate(errors, "- **Issue #2** (closed): item 2\n")
+        self.assertEqual(errors, [])
+        self.assertEqual(len(self.urlopen_calls), 4)
+
+    def test_no_listing_before_the_guards(self):
+        # The file, token and citation checks come first: each early return
+        # costs no request.
+        errors = []
+        check_ci.check_work_log(errors,
+                                path=Path(self._tmp.name) / "absent.md")
+        self.assertEqual(len(errors), 1)
+        errors = []
+        self.run_gate(errors, "# Work Log\n\nno entries yet\n")
+        self.assertEqual(len(errors), 1)
+        del os.environ["GITHUB_TOKEN"]
+        errors = []
+        self.run_gate(errors, "- **Issue #2** (closed): item 2\n")
+        self.assertEqual(errors, [])
+        self.assertEqual(self.urlopen_calls, [])
 
 
 class TestMergeQueueTrigger(unittest.TestCase):
