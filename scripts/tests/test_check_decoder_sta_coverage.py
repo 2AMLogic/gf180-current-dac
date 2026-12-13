@@ -244,6 +244,43 @@ class MissingResults(ScratchTree):
 
 
 class InconsistentAssumptions(ScratchTree):
+    def test_worst_path_slack_must_agree_with_the_aggregate(self):
+        cases = (
+            ("setup", 3.48558, True, "worst_slack_ns"),
+            ("hold", 1e39, False, "sentinel"),
+            ("hold", 10**400, True, "sentinel"),
+            ("hold", float("inf"), True, "finite"),
+            ("hold", 2.90574, False, "consistent_with_aggregate"),
+        )
+        for check, slack, consistent, diagnostic in cases:
+            with self.subTest(check=check, slack=slack, consistent=consistent):
+                key = f"worst_{check}_path"
+                shutil.copyfile(ROOT / REPORT, self.tmp / REPORT)
+                edit_json(self.tmp, REPORT, lambda d: corner_of(
+                    d, "ss_125C_3v00")[key].update(
+                        slack_ns=slack, consistent_with_aggregate=consistent))
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(
+                    "ss_125C_3v00" in e and key in e and diagnostic in e
+                    for e in errors), errors)
+                row = next(r for r in rows if r["corner"] == "ss_125C_3v00")
+                self.assertEqual(row[check], "MISSING")
+                self.assertNotIn("ok     standalone run:", out)
+
+    def test_finite_negative_slack_still_counts_as_coverage(self):
+        def negative_slack(doc):
+            entry = corner_of(doc, "ss_125C_3v00")
+            entry.update(worst_slack_ns=-0.25001, worst_hold_slack_ns=-0.125)
+            entry["worst_setup_path"]["slack_ns"] = -0.25
+            entry["worst_hold_path"]["slack_ns"] = -0.125
+
+        edit_json(self.tmp, REPORT, negative_slack)
+        errors, rows, out = run_check(self.tmp)
+        self.assertEqual(errors, [])
+        row = next(r for r in rows if r["corner"] == "ss_125C_3v00")
+        self.assertEqual((row["setup"], row["hold"]), ("ok", "ok"))
+        self.assertIn("ok     standalone run: 5/5 corners", out)
+
     def test_unconstrained_sentinel_row_is_not_coverage(self):
         def unconstrain(doc):
             entry = corner_of(doc, "ss_n40C_3v00")
@@ -302,6 +339,36 @@ class InconsistentAssumptions(ScratchTree):
                          "clk 10.0 ns (request), ideal clock")
         self.assertNotIn("(request)", rows[5]["clock"])
 
+    def test_each_report_must_record_ideal_clock_mode(self):
+        for mode in (None, "propagated", "unknown"):
+            with self.subTest(mode=mode):
+                def change_mode(doc):
+                    if mode is None:
+                        doc.pop("clock_mode")
+                    else:
+                        doc["clock_mode"] = mode
+
+                for rel in (REPORT, SDF_REPORT):
+                    edit_json(self.tmp, rel, change_mode)
+                errors, _, out = run_check(self.tmp)
+                for rel in (REPORT, SDF_REPORT):
+                    self.assertTrue(any(rel in e and "clock_mode" in e
+                                        for e in errors), errors)
+                self.assertNotIn("None clock", out)
+                self.assertNotIn("ok     standalone run:", out)
+                self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_ideal_report_cannot_hide_propagated_clock_requests(self):
+        for rel in (REQUEST, SDF_REQUEST):
+            edit_json(self.tmp, rel, lambda d: d["constraints"].update(
+                propagated_clock=True))
+        errors, _, out = run_check(self.tmp)
+        for rel in (REQUEST, SDF_REQUEST):
+            self.assertTrue(any(rel in e and "propagated_clock" in e
+                                for e in errors), errors)
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
     def test_run_level_finding_suppresses_the_run_ok_line(self):
         def retime(doc):
             doc["clock_targets"] = {"clocks": [
@@ -328,6 +395,71 @@ class InconsistentAssumptions(ScratchTree):
         self.assertEqual({r["interconnect"] for r in rows[:5]},
                          {"zero wire RC"})
 
+    def test_standalone_request_and_report_cannot_both_use_spef(self):
+        annotated = json.loads((self.tmp / SDF_REPORT).read_text())
+        nominal = annotated["corners"][0]
+
+        def use_spef(doc):
+            doc["spef_path"] = annotated["spef_path"]
+            for entry in doc["corners"]:
+                entry["electrical_checks"]["parasitics_source"] = "spef"
+                entry["spef_annotation"] = nominal["spef_annotation"]
+
+        edit_json(self.tmp, REQUEST, lambda d: d.update(spef="dac_digital.spef"))
+        edit_json(self.tmp, REPORT, use_spef)
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(REQUEST in e and "zero wire RC" in e
+                            for e in errors), errors)
+        self.assertNotIn("ok     standalone run:", out)
+
+    def test_nominal_standalone_record_cannot_replace_the_spef_sdf_run(self):
+        shutil.copyfile(self.tmp / REQUEST, self.tmp / SDF_REQUEST)
+        shutil.copyfile(self.tmp / REPORT, self.tmp / SDF_REPORT)
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d["pdk"].update(
+            corners=[CORNERS[0]]))
+        edit_json(self.tmp, SDF_REPORT, lambda d: d.update(
+            corners=[corner_of(d, CORNERS[0])]))
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(SDF_REQUEST in e and "SPEF" in e
+                            for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_spef_sdf_run_must_use_the_nominal_corner(self):
+        non_nominal = "ss_125C_3v00"
+
+        def change_corner(doc):
+            entry = doc["corners"][0]
+            entry["corner"] = non_nominal
+            entry["deck"]["name"] = f"gf180mcu_fd_sc_mcu7t5v0__{non_nominal}"
+
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d["pdk"].update(
+            corners=[non_nominal]))
+        edit_json(self.tmp, SDF_REPORT, change_corner)
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(
+            SDF_REQUEST in e and non_nominal in e and CORNERS[0] in e
+            for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_spef_sdf_run_must_request_and_record_sdf_export(self):
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d.update(sdf=False))
+        edit_json(self.tmp, SDF_REPORT, lambda d: d["corners"][0].update(
+            sdf=None))
+        errors, _, out = run_check(self.tmp)
+        for rel in (SDF_REQUEST, SDF_REPORT):
+            self.assertTrue(any(rel in e and "SDF export" in e
+                                for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_spef_annotation_must_cover_design_nets(self):
+        edit_json(self.tmp, SDF_REPORT, lambda d: d["corners"][0][
+            "spef_annotation"].update(design_nets_annotated=0,
+                                      design_nets_total=0))
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(SDF_REPORT in e and "SPEF annotation" in e
+                            for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
     def test_spef_sdf_interconnect_must_match_its_request(self):
         def drop_spef(doc):
             doc["spef_path"] = None
@@ -346,6 +478,16 @@ class InconsistentAssumptions(ScratchTree):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn("verification/sta/dac_digital.spef", errors[0])
         self.assertIn("missing", errors[0])
+
+    def test_spef_path_must_be_relative_to_the_request(self):
+        absolute = str(ROOT / "verification/sta/dac_digital.spef")
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d.update(spef=absolute))
+        edit_json(self.tmp, SDF_REPORT, lambda d: d["spef_path"].update(
+            path=absolute))
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(SDF_REQUEST in e and "inside the tree" in e
+                            for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
 
     def test_runs_must_share_the_engine_and_the_budget(self):
         def reversion(doc):
@@ -392,11 +534,13 @@ class InconsistentAssumptions(ScratchTree):
         path.write_text("\n".join(
             line for line in path.read_text().splitlines()
             if not line.startswith("| corner |")))
-        errors, rows, _ = run_check(self.tmp)
+        errors, rows, out = run_check(self.tmp)
         self.assertEqual(len(errors), 1, errors)
         self.assertIn(DR, errors[0])
         self.assertIn("no `| corner | ...` table", errors[0])
         self.assertEqual(len(rows), 6)
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
 
     def test_dr_without_budget_rows_fails_loudly(self):
         path = self.tmp / DR
@@ -427,8 +571,10 @@ ASBUILT_HEX = (
 class ImplementationIdentity(ScratchTree):
     def test_substituted_asbuilt_netlist_with_same_toplevel_fails(self):
         (self.tmp / ASBUILT_V).write_text(SUBSTITUTED_NETLIST)
-        errors, _, _ = run_check(self.tmp)
+        errors, _, out = run_check(self.tmp)
         self.assertEqual(len(errors), 1, errors)
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
         self.assertIn(ASBUILT_V, errors[0])
         self.assertIn(STA_README, errors[0])
         got = hashlib.sha256(SUBSTITUTED_NETLIST.encode()).hexdigest()
@@ -497,8 +643,10 @@ class ImplementationIdentity(ScratchTree):
         path = self.tmp / STA_README
         path.write_text(path.read_text().replace(
             f"`{ASBUILT_HEX}`", "`undigested`"))
-        errors, _, _ = run_check(self.tmp)
+        errors, _, out = run_check(self.tmp)
         self.assertEqual(len(errors), 1, errors)
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
         self.assertIn(STA_README, errors[0])
         self.assertIn("`dac_digital.asbuilt.v`", errors[0])
 

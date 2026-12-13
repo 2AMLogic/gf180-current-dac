@@ -12,12 +12,10 @@ only (stdlib; no klt, PDK, network or tool run), and fails unless:
   source);
 - the five-corner standalone report holds one row per declared corner with a
   constrained, complete setup and a hold result (no `1e+39` sentinel), and
-  the single-corner SPEF/SDF report holds one row for the corner its own
-  request declares. That nominal row is supplemental: it never fills a gap
-  in the standalone run;
-- every report's interconnect treatment matches its request: zero wire RC
-  for the standalone run (no SPEF, no wire-load model, `parasitics_source`
-  `none`), SPEF-annotated for the SPEF/SDF run;
+  the SPEF/SDF report holds one supplemental row at the nominal corner.
+  Each worst path agrees with its aggregate slack;
+- both runs use ideal clocks. The standalone run has zero wire RC, and the
+  nominal run records complete SPEF annotation and an SDF export;
 - both reports analysed the committed `layout/pnr/dac_digital.def` (path and
   `provenance.input.content_hash`), and the as-built netlist the functional
   request selects is the one the STA README pairs with that DEF, by content
@@ -54,6 +52,7 @@ RUNS = (
      "verification/sta/dac_digital.sdf.report.json"),
 )
 SPEF = "verification/sta/dac_digital.spef"
+NOMINAL_CORNER = "tt_025C_3v30"
 INPUTS = (DR, STA_README, DEF, ASBUILT_V, ASBUILT_REQUEST, SPEF) + tuple(
     path for _, request, report in RUNS for path in (request, report)
 )
@@ -61,6 +60,8 @@ PAIRING = ((DEF, "layout/pnr/dac_digital.def"),
            (ASBUILT_V, "dac_digital.asbuilt.v"))
 FAMILY = ("3v00", "3v30", "3v60")
 SENTINEL = 1e30
+# klt's worst-path consistency tolerance, in ns.
+PATH_SLACK_TOLERANCE = 1e-4
 COLUMNS = ("run", "corner", "voltage", "setup", "hold", "clock", "io in/out",
            "interconnect")
 CORNER_RE = re.compile(r"^[a-z]{2}_n?\d+C_(\d)v(\d{2})$")
@@ -100,17 +101,17 @@ def _load(root, rel, errors):
 
 
 def _number(value):
-    return (isinstance(value, (int, float)) and not isinstance(value, bool)
-            and math.isfinite(value))
+    return type(value) is int or isinstance(value, float) and math.isfinite(value)
 
 
 def _same(a, b):
-    return _number(a) and _number(b) and float(a) == float(b)
+    return _number(a) and _number(b) and a == b
 
 
 def _resolve(rel, value):
     """`value` as a repo-relative path, resolved against `rel`'s directory."""
-    if not isinstance(value, str) or not value or value.startswith("$"):
+    if (not isinstance(value, str) or not value or value.startswith("$")
+            or posixpath.isabs(value)):
         return None
     path = posixpath.normpath(posixpath.join(posixpath.dirname(rel), value))
     return None if path.startswith("..") else path
@@ -208,6 +209,7 @@ def _check_request(root, rel, errors):
         "cell_library": pdk.get("cell_library"),
         "def": _resolve(rel, doc.get("def")),
         "spef": _resolve(rel, doc.get("spef")),
+        "sdf": doc.get("sdf", False),
         "toplevel": doc.get("hdl_toplevel"),
         "geometry_source": doc.get("geometry_source"),
     }
@@ -231,6 +233,16 @@ def _check_request(root, rel, errors):
         errors.append(f"{rel}: `pdk.corners` lists a corner twice")
     if request["def"] is None:
         errors.append(f"{rel}: `def` does not name a path inside the tree")
+    if doc.get("spef") is not None and request["spef"] is None:
+        errors.append(f"{rel}: `spef` does not name a single SPEF inside the tree")
+    if constraints.get("propagated_clock", False) is not False:
+        errors.append(
+            f"{rel}: ideal clock requires `constraints.propagated_clock` "
+            "to be false or omitted"
+        )
+    for key in ("wire_load_model", "wire_load_mode"):
+        if constraints.get(key) is not None:
+            errors.append(f"{rel}: routed DEF cannot use `constraints.{key}`")
     return request
 
 
@@ -290,7 +302,8 @@ def _check_netlist_selection(root, toplevel, errors):
 
 def _result(entry, check, where, errors):
     slack_key = "worst_slack_ns" if check == "setup" else "worst_hold_slack_ns"
-    path = entry.get(f"worst_{check}_path")
+    path_key = f"worst_{check}_path"
+    path = entry.get(path_key)
     slack = entry.get(slack_key)
     if not _number(slack) or abs(slack) >= SENTINEL:
         detail = " (the unconstrained sentinel)" if _number(slack) else ""
@@ -304,8 +317,25 @@ def _result(entry, check, where, errors):
              and isinstance(path.get("endpoint"), str))
     if not valid:
         errors.append(
-            f"{where}: `worst_{check}_path` is missing or not a {check} "
+            f"{where}: `{path_key}` is missing or not a {check} "
             f"path: {path!r}"
+        )
+        return False
+    path_slack = path.get("slack_ns")
+    if not _number(path_slack) or abs(path_slack) >= SENTINEL:
+        errors.append(
+            f"{where}: `{path_key}.slack_ns` must be finite and free of "
+            f"the unconstrained sentinel, found {path_slack!r}"
+        )
+        return False
+    consistent = path.get("consistent_with_aggregate")
+    if (consistent is not True
+            or abs(path_slack - slack) > PATH_SLACK_TOLERANCE):
+        errors.append(
+            f"{where}: `{path_key}.slack_ns` is {path_slack} ns, "
+            f"`{slack_key}` is {slack} ns, and "
+            f"`consistent_with_aggregate` is {consistent!r}; the flag must be "
+            f"true and the values must agree within {PATH_SLACK_TOLERANCE:g} ns"
         )
         return False
     return True
@@ -350,24 +380,40 @@ def _check_corner(entry, corner, request, source, label, errors):
     if parasitics != source:
         errors.append(
             f"{where}: `electrical_checks.parasitics_source` is "
-            f"{parasitics!r}, expected {source!r} for the request's "
+            f"{parasitics!r}, expected {source!r} for the run's "
             "interconnect treatment"
         )
+    nets = _check_corner_artifacts(entry, source, where, errors)
+    setup = _result(entry, "setup", where, errors) and constrained
+    hold = _result(entry, "hold", where, errors) and constrained
+    return ("ok" if setup else "MISSING", "ok" if hold else "MISSING", nets)
+
+
+def _check_corner_artifacts(entry, source, where, errors):
     annotation = entry.get("spef_annotation")
+    sdf = entry.get("sdf")
+    if source == "none":
+        if annotation is not None or sdf is not None:
+            errors.append(f"{where}: expected no SPEF annotation or SDF export")
+        return ""
+
     annotation = annotation if isinstance(annotation, dict) else {}
     annotated = annotation.get("design_nets_annotated")
     total = annotation.get("design_nets_total")
-    if source == "spef" and (
-            annotation.get("annotation_complete") is not True
-            or not _number(annotated) or annotated != total):
+    if (annotation.get("annotation_complete") is not True
+            or type(annotated) is not int or type(total) is not int
+            or annotated <= 0 or annotated != total):
         errors.append(
             f"{where}: SPEF annotation is incomplete: {annotated!r} of "
             f"{total!r} design nets annotated"
         )
-    setup = _result(entry, "setup", where, errors) and constrained
-    hold = _result(entry, "hold", where, errors) and constrained
-    nets = f" {annotated}/{total} nets" if _number(annotated) else ""
-    return ("ok" if setup else "MISSING", "ok" if hold else "MISSING", nets)
+    sdf = sdf if isinstance(sdf, dict) else {}
+    path, digest = sdf.get("path"), sdf.get("content_hash")
+    if (not isinstance(path, str) or not path.endswith(".sdf")
+            or not isinstance(digest, str)
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None):
+        errors.append(f"{where}: SDF export must record its path and SHA-256")
+    return f" {annotated}/{total} nets" if type(annotated) is int else ""
 
 
 def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
@@ -377,24 +423,24 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
     if request is None or report is None or request["corners"] is None:
         return None
     corners = request["corners"]
-    if declared is not None:
-        if name == STANDALONE:
-            missing = [c for c in declared if c not in corners]
-            extra = [c for c in corners if c not in declared]
-            if missing or extra:
-                errors.append(
-                    f"{request_rel}: `pdk.corners` differs from the {DR} "
-                    f"corner table: missing {missing}, undeclared {extra}"
-                )
-        elif len(corners) != 1:
+    if name == STANDALONE and declared is not None:
+        missing = [c for c in declared if c not in corners]
+        extra = [c for c in corners if c not in declared]
+        if missing or extra:
             errors.append(
-                f"{request_rel}: the {name} run is the single-corner nominal "
-                f"run; `pdk.corners` declares {len(corners)}"
+                f"{request_rel}: `pdk.corners` differs from the {DR} "
+                f"corner table: missing {missing}, undeclared {extra}"
             )
-        elif corners[0] not in declared:
+    if name == SPEF_SDF:
+        if corners != [NOMINAL_CORNER]:
             errors.append(
-                f"{request_rel}: corner {corners[0]!r} is not in the {DR} "
-                "corner table"
+                f"{request_rel}: the {name} run requires the single-corner "
+                f"nominal set [{NOMINAL_CORNER!r}], found {corners!r}"
+            )
+        if declared is not None and NOMINAL_CORNER not in declared:
+            errors.append(
+                f"{request_rel}: nominal corner {NOMINAL_CORNER!r} "
+                f"is missing from the {DR} corner table"
             )
     for key, value in (budget or {}).items():
         if not _same(request[key], value):
@@ -437,10 +483,13 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
     targets = report.get("clock_targets")
     clocks = targets.get("clocks") if isinstance(targets, dict) else None
     mode = report.get("clock_mode")
+    if mode != "ideal":
+        errors.append(f"{label}: expected `clock_mode` 'ideal', found {mode!r}")
+    clock_basis = "ideal clock" if mode == "ideal" else "invalid clock mode"
     if clocks is None:
         clock_text = (
             f"{request['clock_port']} {request['clock_period_ns']} ns "
-            f"(request), {mode} clock"
+            f"(request), {clock_basis}"
         )
     else:
         clock = (clocks[0] if isinstance(clocks, list) and len(clocks) == 1
@@ -459,35 +508,43 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
                     f"the request constrains {request['clock_port']!r} at "
                     f"{request['clock_period_ns']!r} ns"
                 )
-            clock_text = f"{port} {period} ns, {mode} clock"
+            clock_text = f"{port} {period} ns, {clock_basis}"
     io = [request["input_delay_ns"], request["output_delay_ns"]]
     io_text = "/".join(str(v) for v in io) + " ns"
 
     spef_path = report.get("spef_path")
-    spef_path = spef_path.get("path") if isinstance(spef_path, dict) else None
-    if request["spef"] is None:
-        wire = [f"`{k}` {report.get(k)!r}" for k in
-                ("wire_load_model", "wire_load_mode")
-                if report.get(k) is not None]
-        if spef_path is not None or wire:
-            recorded = [f"spef_path {spef_path!r}"] + wire
+    for key in ("wire_load_model", "wire_load_mode"):
+        if report.get(key) is not None:
+            errors.append(f"{label}: routed DEF cannot use `{key}`")
+    spef = request["spef"]
+    if name == STANDALONE:
+        if spef is not None:
             errors.append(
-                f"{label}: the request has no `spef`, but the report records "
-                + " and ".join(recorded)
+                f"{request_rel}: zero wire RC requires no `spef`, found {spef!r}"
             )
+        if spef_path is not None:
+            errors.append(f"{label}: zero wire RC requires a null `spef_path`")
+        if request["sdf"] is not False:
+            errors.append(f"{request_rel}: standalone run must omit SDF export")
         source, treatment = "none", "zero wire RC"
     else:
-        if spef_path != request["spef"]:
-            errors.append(
-                f"{label}: report spef_path {spef_path!r} is not the "
-                f"request's `spef` {request['spef']!r}"
-            )
-        if not (root / request["spef"]).is_file():
-            errors.append(
-                f"{request['spef']}: the SPEF the request names is missing"
-            )
+        if request["sdf"] is not True:
+            errors.append(f"{request_rel}: SDF export requires `sdf: true`")
+        if spef is None:
+            errors.append(f"{request_rel}: the nominal run requires a SPEF input")
+            treatment = "MISSING SPEF"
+        else:
+            reported = (spef_path.get("path")
+                        if isinstance(spef_path, dict) else None)
+            if reported != spef:
+                errors.append(
+                    f"{label}: report spef_path {reported!r} differs from the "
+                    f"request's `spef` {spef!r}"
+                )
+            if not (root / spef).is_file():
+                errors.append(f"{spef}: the SPEF the request names is missing")
+            treatment = f"SPEF {posixpath.basename(spef)}"
         source = "spef"
-        treatment = f"SPEF {posixpath.basename(request['spef'])}"
 
     entries = report.get("corners")
     if not isinstance(entries, list):
@@ -547,7 +604,8 @@ def check_sta_coverage(errors, root=None):
     root = Path(root) if root is not None else ROOT
     before = len(errors)
     declared = _check_dr(root, errors)
-    if declared is not None and len(errors) == before:
+    declaration_clean = declared is not None and len(errors) == before
+    if declaration_clean:
         print(
             f"ok     {DR} (status {declared['status']}) declares "
             f"{len(declared['corners'])} corners over "
@@ -555,6 +613,7 @@ def check_sta_coverage(errors, root=None):
         )
     before = len(errors)
     hashes = _check_pairing(root, errors)
+    pairing_clean = len(errors) == before
     runs = []
     clean = []
     rows = []
@@ -571,8 +630,8 @@ def check_sta_coverage(errors, root=None):
     run_before = len(errors)
     if first is not None:
         _check_netlist_selection(root, first["toplevel"], errors)
-    netlist_clean = len(errors) == run_before
-    if len(errors) == before and first is not None:
+    netlist_clean = first is not None and len(errors) == run_before
+    if pairing_clean and all(clean) and netlist_clean:
         print(
             f"ok     both reports analysed {DEF} (sha256:{hashes.get(DEF)}); "
             f"{ASBUILT_V} (sha256:{hashes.get(ASBUILT_V)}) is the pairing "
@@ -606,7 +665,8 @@ def check_sta_coverage(errors, root=None):
                 f"standalone report has {runs[0]['clock'][0]!r} with "
                 f"{runs[0]['clock'][1]!r}"
             )
-    shared_clean = len(errors) == run_before
+    shared_clean = (declaration_clean and pairing_clean and netlist_clean
+                    and len(errors) == run_before)
 
     for (name, request_rel, report_rel), run_clean in zip(RUNS, clean):
         run_rows = [r for r in rows if r["run"] == name]
@@ -616,7 +676,7 @@ def check_sta_coverage(errors, root=None):
         covered = [r for r in run_rows
                    if r["setup"] == "ok" and r["hold"] == "ok"]
         complete = run_rows and len(covered) == len(run_rows)
-        if complete and run_clean and shared_clean and netlist_clean:
+        if complete and run_clean and shared_clean:
             treatment = run_rows[0]["interconnect"]
             note = (", supplemental nominal data" if name == SPEF_SDF else "")
             print(f"ok     {name} run: {len(covered)}/{len(run_rows)} corners "

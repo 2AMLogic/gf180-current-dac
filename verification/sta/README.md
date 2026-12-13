@@ -201,33 +201,34 @@ What each row rests on:
   [DR-0008](../../spec/decision-records/0008-digital-io-timing-budget.md),
   the five 3.3 V-family corners, and [`request.json`](request.json) must
   declare exactly that set. [`sdf.request.json`](sdf.request.json) declares
-  one corner of it; its row is supplemental nominal data and never counts
-  toward the standalone run.
+  the single nominal corner `tt_025C_3v30`. That supplemental row counts
+  toward the SPEF/SDF run only.
 - **Setup and hold.** A row counts as covered only when `timing_status` is
   `constrained`, `constraint_completeness` is `complete` with no
   unconstrained endpoint and no unclocked register, and the worst setup and
-  worst hold slacks are real numbers with their worst paths; the `1e+39`
-  sentinel of an unconstrained report does not count. A missing or duplicated
-  corner row fails.
+  worst hold slacks and the corresponding path slacks are finite and below
+  the unconstrained sentinel in magnitude. Each path must report
+  `consistent_with_aggregate: true` and agree with its aggregate within
+  the STA tool's 1e-4 ns tolerance. A missing or duplicated corner row fails.
 - **Voltage.** Read from the corner name and tied to the library by
   `deck.name` (`gf180mcu_fd_sc_mcu7t5v0__<corner>`).
-- **Clock and I/O.** The reports omit the I/O delays, and the layout-pin
-  standalone report omits the clock, so both come from the corresponding
-  request — `(request)` in the clock column; the SPEF/SDF report's
-  `clock_targets` must agree with its request. Both requests must carry
-  DR-0008's budget, and the same constraints, DEF, toplevel, cell library and
-  engine.
-- **Interconnect.** The standalone run must be zero wire RC: no `spef` in the
-  request, a null `spef_path`, no wire-load model and `parasitics_source`
-  `none`. The SPEF/SDF run must load the SPEF its request names, with every
-  design net annotated.
+- **Clock and I/O.** Both reports must record an ideal clock. Each request
+  supplies the I/O delays and, when the report omits the clock target, the
+  clock port and period marked `(request)` in the table. A reported clock
+  target must match its request. The runs share DR-0008's constraints, DEF,
+  toplevel, cell library and engine.
+- **Interconnect and SDF.** The standalone run must show zero wire RC,
+  with no SPEF input, wire-load model or SDF export and a
+  `parasitics_source` of `none`. The SPEF/SDF run must annotate every design
+  net using the SPEF named in its request. The request enables SDF export
+  and the report records the export's path and digest.
 - **Implementation.** Both reports' `def_path` must be the committed
   `layout/pnr/dac_digital.def` and their `provenance.input.content_hash` its
   SHA-256. The as-built netlist that
   [`dac_digital.asbuilt.request.json`](../functional/dac_digital.asbuilt.request.json)
   selects must be the one the [geometry section](#geometry) pairs with that
-  DEF, compared by content hash, so a substituted netlist that still declares
-  `module dac_digital` fails.
+  DEF, compared by content hash. A failed pairing or netlist selection check
+  suppresses both run success summaries.
 
 The check bites, as its regression tests show on scratch copies: removing one
 corner's hold result fails naming that corner, and substituting the as-built
