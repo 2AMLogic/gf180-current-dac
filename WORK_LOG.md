@@ -4,6 +4,11 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 
 ## Entries
 
+### 2026-12-13
+
+- **PR #250**: feat: check decoder STA records against the DR-0008 corner list
+- **Issue #248** (closed): T1 item 5 — reconcile decoder STA records with the corner matrix
+
 ### 2026-12-12
 
 - **PR #247**: chore(loom): resync installed Loom to v0.20.125
