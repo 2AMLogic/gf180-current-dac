@@ -1825,6 +1825,25 @@ class ScriptEndToEnd(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, "")
 
+    def test_historical_dr_section_cannot_supply_decision_tables(self):
+        path = self.tmp / DR
+        original = path.read_text()
+        budget_header = "| Field | Value | Where it lands | Source |"
+        for heading in ("## Historical timing assumptions",
+                        "Historical timing assumptions\n-----------------------------"):
+            with self.subTest(heading=heading):
+                path.write_text(original.replace(
+                    budget_header, f"{heading}\n\n{budget_header}", 1))
+                r = self.run_script(self.tmp)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                for table in ("| corner | ...", "| Field | Value | ..."):
+                    self.assertIn(
+                        f"{DR}: no `{table}` table with data in the Decision section",
+                        r.stderr,
+                    )
+                self.assertEqual(r.stdout.count("UNVERIFIED"), 12)
+                self.assertNotIn("corners with setup and hold coverage", r.stdout)
+
     def test_invalid_input_drive_withholds_only_supplemental_coverage(self):
         cell = "gf180mcu_fd_sc_mcu7t5v0__buf_1"
         for settings, field in (

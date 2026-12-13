@@ -249,6 +249,11 @@ def _table(section, header, errors):
 
 def _section(text, title, rel, errors, *, suffix="", boundary_depth=2):
     """Find one level-two heading and its text in visible Markdown."""
+    # Underlined Markdown headings also start a new section.
+    text = re.sub(
+        r"^ {0,3}([^#\s][^\n]*)\n {0,3}(=+|-+)[ \t]*$",
+        lambda m: ("# " if m[2][0] == "=" else "## ") + m[1], text, flags=re.M,
+    )
     heading = re.escape(title)
     if suffix:
         heading += rf"(?:{re.escape(suffix)})?"
@@ -266,11 +271,6 @@ def _readme_section(root, title, errors, *, suffix=""):
     if text is None:
         return None
     visible = "\n".join(_active_markdown_lines(text))
-    # Underlined Markdown headings also start a new section.
-    visible = re.sub(
-        r"^ {0,3}([^#\s][^\n]*)\n {0,3}(=+|-+)[ \t]*$",
-        lambda m: ("# " if m[2][0] == "=" else "## ") + m[1], visible, flags=re.M,
-    )
     return _section(visible, title, STA_README, errors, suffix=suffix, boundary_depth=6)
 
 
