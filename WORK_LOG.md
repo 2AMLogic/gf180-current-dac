@@ -4,6 +4,25 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 
 ## Entries
 
+### 2026-12-12
+
+- **PR #247**: chore(loom): resync installed Loom to v0.20.125
+
+### 2026-12-10
+
+- **PR #246**: refactor: fetch the WORK_LOG listing once per check, not per process
+- **Issue #146** (closed): Scope the work-log citation cache to one check
+
+### 2026-12-08
+
+- **PR #245**: chore(loom): resync installed Loom to v0.20.112
+
+### 2026-12-07
+
+- **PR #244**: chore(loom): resync installed Loom to v0.20.108
+- **PR #243**: chore(loom): resync installed Loom to v0.20.103
+- **PR #241**: chore(loom): resync installed Loom to v0.20.101
+
 ### 2026-12-05
 
 - **PR #236**: chore(loom): resync installed Loom to v0.20.92
