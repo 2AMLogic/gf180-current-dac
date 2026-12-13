@@ -380,6 +380,25 @@ class InconsistentAssumptions(ScratchTree):
                                      ("MISSING", "MISSING"))
                     self.assertNotIn(f"ok     {run} run:", out)
 
+    def test_zero_violations_require_an_empty_complete_sample(self):
+        for rel, run, corner in ((REPORT, "standalone", CORNERS[2]),
+                                 (SDF_REPORT, "spef/sdf", CORNERS[0])):
+            for check, pin in (("unconstrained_endpoints", "_31_/D"),
+                               ("unclocked_registers", "_31_/CLK")):
+                for field, value in (("sample", [pin]), ("sample", None),
+                                     ("truncated", True), ("reason", "query failed")):
+                    with self.subTest(report=rel, check=check, field=field, value=value):
+                        shutil.copyfile(ROOT / rel, self.tmp / rel)
+                        edit_json(self.tmp, rel, lambda d: corner_of(d, corner)
+                                  ["constraint_completeness"][check].update({field: value}))
+                        errors, rows, out = run_check(self.tmp)
+                        self.assertTrue(any(rel in e and corner in e and check in e
+                                            and field in e and repr(value) in e
+                                            for e in errors), errors)
+                        row = next(r for r in rows if r["run"] == run and r["corner"] == corner)
+                        self.assertEqual((row["setup"], row["hold"]), ("MISSING", "MISSING"))
+                        self.assertNotIn(f"ok     {run} run:", out)
+
     def test_unsuccessful_engine_log_cannot_earn_coverage(self):
         corner = "ss_125C_3v00"
         for outcome, returncode in (
@@ -789,6 +808,29 @@ class InconsistentAssumptions(ScratchTree):
                                 for e in errors), errors)
         self.assertNotIn("ok     spef/sdf run:", out)
 
+    def test_supplemental_artifacts_require_the_reported_repo_identity(self):
+        directory = "verification/sta/.klt/sta/"
+        for artifact, key, value in (
+            ("spef_path", "scope", "external"), ("sdf", "scope", "external"),
+            ("sdf", "path", directory + "unrelated.tt_025C_3v30.sdf"),
+            ("sdf", "path", directory + "dac_digital.ss_125C_3v00.sdf"),
+            ("sdf", "path", RETAINED_SDF),
+        ):
+            with self.subTest(artifact=artifact, key=key, value=value):
+                def change_identity(doc):
+                    owner = doc if artifact == "spef_path" else corner_of(doc, CORNERS[0])
+                    owner[artifact][key] = value
+
+                shutil.copyfile(ROOT / SDF_REPORT, self.tmp / SDF_REPORT)
+                edit_json(self.tmp, SDF_REPORT, change_identity)
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(SDF_REPORT in e and f"{artifact}.{key}" in e
+                                    and value in e for e in errors), errors)
+                row = next(r for r in rows if r["run"] == "spef/sdf")
+                self.assertEqual((row["setup"], row["hold"]), ("MISSING", "MISSING"))
+                self.assertNotIn("ok     spef/sdf run:", out)
+                self.assertIn("ok     standalone run:", out)
+
     def test_report_sdf_digest_must_match_retained_export(self):
         def use_def_digest(doc):
             doc["corners"][0]["sdf"]["content_hash"] = (
@@ -1065,6 +1107,56 @@ class EvidenceIdentity(ScratchTree):
             digest in e and "tt_025C_3v30" in e and "ss_125C_3v00" in e
             for e in errors), errors)
         self.assertNotIn("ok     standalone run:", out)
+
+    def test_engine_log_withheld_paths_and_repo_scope(self):
+        corner = CORNERS[2]
+        log = corner_of(json.loads((self.tmp / REPORT).read_text()), corner)["engine_log"]
+        path = log["script_path"]["path"]
+        for scope, location, valid in (("external", None, True), ("absent", None, True),
+                                       ("external", path, False), ("repo", None, False),
+                                       ("repo", "../" + path, False)):
+            with self.subTest(scope=scope, path=location):
+                edit_json(self.tmp, REPORT, lambda d: corner_of(d, corner)["engine_log"]
+                          .update(script_path={"scope": scope, "path": location}))
+                errors, rows, _ = run_check(self.tmp)
+                row = next(r for r in rows if r["corner"] == corner)
+                if valid:
+                    self.assertEqual(errors, [])
+                    self.assertEqual((row["setup"], row["hold"]), ("ok", "ok"))
+                else:
+                    self.assertTrue(any("script_path" in e and corner in e for e in errors), errors)
+                    self.assertEqual((row["setup"], row["hold"]), ("MISSING", "MISSING"))
+
+    def test_agreeing_sta_decks_must_match_the_routed_nominal_digest(self):
+        standalone = json.loads((self.tmp / REPORT).read_text())
+        nominal, slow = CORNERS[0], CORNERS[2]
+        nominal_hash, slow_hash = (corner_of(standalone, c)["deck"]["content_hash"]
+                                   for c in (nominal, slow))
+        for report in (REPORT, SDF_REPORT):
+            edit_json(self.tmp, report, lambda d: corner_of(d, nominal)["deck"]
+                      .update(content_hash=slow_hash))
+        edit_json(self.tmp, REPORT, lambda d: corner_of(d, slow)["deck"]
+                  .update(content_hash=nominal_hash))
+        errors, rows, out = run_check(self.tmp)
+        for report in (REPORT, SDF_REPORT):
+            self.assertTrue(any(report in e and cov.PNR_REPORT in e and nominal in e
+                                and nominal_hash in e and slow_hash in e for e in errors), errors)
+        for row in rows:
+            expected = "MISSING" if row["corner"] in (nominal, slow) else "ok"
+            self.assertEqual((row["setup"], row["hold"]), (expected, expected))
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_routed_nominal_deck_name_is_required_in_both_runs(self):
+        edit_json(self.tmp, cov.PNR_REPORT, lambda d: d["provenance"]["deck"]
+                  .update(name="another_lib__tt_025C_3v30"))
+        errors, rows, _ = run_check(self.tmp)
+        for report in (REPORT, SDF_REPORT):
+            self.assertTrue(any(report in e and cov.PNR_REPORT in e and "deck.name" in e
+                                and "another_lib" in e for e in errors), errors)
+        for row in rows:
+            if row["corner"] == CORNERS[0]:
+                self.assertEqual((row["setup"], row["hold"]), ("MISSING", "MISSING"))
 
     def test_nominal_digest_shared_across_runs_is_allowed(self):
         errors, _, _ = run_check(self.tmp)

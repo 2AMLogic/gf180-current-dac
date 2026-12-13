@@ -206,8 +206,9 @@ What each row rests on:
   `pdk.corners` fails.
 - **Setup and hold.** A row counts as covered only when `timing_status` is
   `constrained` and `constraint_completeness` is `complete`. Both endpoint
-  and register checks must have status `ok` and count zero, and the engine
-  log must record `exited` with return code zero. Each row must identify
+  and register checks must have status `ok`, count zero, an empty,
+  untruncated sample and no failure reason. The engine log must record
+  `exited` with return code zero. Each row must identify
   its corner's Tcl script and a distinct engine invocation across both
   reports, including the two nominal rows. The worst setup and hold
   slacks and the corresponding path slacks must be finite and below the
@@ -218,10 +219,10 @@ What each row rests on:
   STA tool's 1e-4 ns tolerance. A missing or duplicated corner row fails.
 - **Voltage.** Read from the corner name and tied to the library by
   `deck.name` (`gf180mcu_fd_sc_mcu7t5v0__<corner>`). Each row records a
-  SHA-256 library digest, and the nominal corner's digest must agree
-  across both reports. Each request's cell library must match the P&R
-  request, and each report's PDK name and version must match the run that
-  produced the routed DEF. [P&R request](../../layout/pnr/request.json)
+  SHA-256 library digest. Both nominal rows must match the deck name
+  and digest in the routed P&R report. Each request's cell library must
+  match the P&R request, and each report's PDK name and version must match
+  the run that produced the routed DEF. [P&R request](../../layout/pnr/request.json)
   · [P&R report](../../layout/pnr/dac_digital.report.json)
 - **Clock and I/O.** Both reports must record an ideal clock with
   `clock_uncertainty.applied: false`. Every corner must have zero skew and
@@ -248,9 +249,10 @@ What each row rests on:
   floating drivers are excluded from the unannotated count. The selected
   SPEF must match the SHA-256 documented under
   [Post-route SDF export](#post-route-sdf-export-sdfrequestjson).
-  The request enables SDF export and the report records the export's path
-  and digest. That digest must match the bytes of the retained SDF selected
-  by the as-built functional request.
+  The report must identify both the requested SPEF and the exported SDF
+  with repository-scoped paths. The request enables SDF export to
+  `.klt/sta/<DEF stem>.<corner>.sdf` beside the request. The reported
+  digest must match the retained SDF selected by the as-built functional request.
 - **Implementation.** Each STA request selects the DEF as its sole geometry
   input. Omitting `geometry_source` defaults to `routed`. Each report must
   identify the committed `layout/pnr/dac_digital.def` with repository scope,

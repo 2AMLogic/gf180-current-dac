@@ -15,8 +15,8 @@ only (stdlib; no klt, PDK, network or tool run), and fails unless:
   the SPEF/SDF report holds one supplemental row at the nominal corner.
   Each corner has successful constraint checks and a distinct engine run, and each
   worst path agrees with its engine check role and aggregate slack. Both
-  runs identify the same nominal library by digest and match the routed
-  design's cell library, PDK variant and PDK version;
+  runs match the routed design's nominal Liberty deck by name and digest,
+  as well as its cell library, PDK variant and PDK version;
 - both runs use ideal clocks without uncertainty. The standalone run has
   zero wire RC, and the nominal run records complete annotation with the
   documented routed SPEF and an SDF export matching the retained copy;
@@ -59,7 +59,9 @@ RUNS = (
 )
 SPEF = "verification/sta/dac_digital.spef"
 NOMINAL_CORNER = "tt_025C_3v30"
-RETAINED_SDF = f"verification/functional/dac_digital.{NOMINAL_CORNER}.sdf"
+SDF_FILENAME = f"{Path(DEF).stem}.{NOMINAL_CORNER}.sdf"
+EXPORTED_SDF = f"verification/sta/.klt/sta/{SDF_FILENAME}"
+RETAINED_SDF = f"verification/functional/{SDF_FILENAME}"
 # DR-0008 defines the decoder boundary and times it relative to clk.
 CLOCK_PORT = "clk"
 DELAY_PORTS = {
@@ -123,9 +125,8 @@ def _field(doc, dotted_name):
     return doc
 
 
-def _check_routed_fields(root, rel, doc, route_rel, fields, errors):
+def _check_routed_fields(rel, doc, route_rel, route, fields, errors):
     """Match technology identifiers to the P&R record that produced the DEF."""
-    route = _load(root, route_rel, errors)
     if route is None:
         return
     for field in fields:
@@ -154,6 +155,13 @@ def _resolve(rel, value):
         return None
     path = posixpath.normpath(posixpath.join(posixpath.dirname(rel), value))
     return None if path.startswith("..") else path
+
+
+def _check_repo_path(record, field, expected, where, errors):
+    path, scope = _field(record, "path"), _field(record, "scope")
+    if path != expected or scope != "repo":
+        errors.append(f"{where}: `{field}.path` is {path!r} and `{field}.scope` "
+                      f"is {scope!r}, expected {expected!r} with scope 'repo'")
 
 
 def _supply(corner):
@@ -341,7 +349,8 @@ def _check_request(root, run, rel, budget, errors):
     if "verilog" in doc:
         errors.append(f"{rel}: routed STA requires `def` as its only geometry input "
                       f"but also specifies `verilog` {doc['verilog']!r}")
-    _check_routed_fields(root, rel, doc, PNR_REQUEST, ("pdk.cell_library",), errors)
+    route = _load(root, PNR_REQUEST, errors)
+    _check_routed_fields(rel, doc, PNR_REQUEST, route, ("pdk.cell_library",), errors)
     port, period = _request_clock(constraints, run, rel, budget, errors)
     geometry = doc.get("geometry_source")
     request = {
@@ -552,12 +561,14 @@ def _check_engine_log(log, row, where, errors):
                         stderr_path=f"{directory}/stderr.log",
                         metadata_path=f"{directory}/invocation.json")
     for field, suffix in suffixes.items():
-        path = _field(log, f"{field}.path")
-        if path is None:
+        record = log.get(field)
+        path, scope = _field(record, "path"), _field(record, "scope")
+        if record is None or (path is None and scope in ("external", "absent")):
             continue
-        if not isinstance(path, str) or not (path == suffix or path.endswith("/" + suffix)):
-            errors.append(f"{where}: `engine_log.{field}` records {path!r}, "
-                          f"expected a path ending in {suffix!r}")
+        if (scope != "repo" or not isinstance(path, str) or _resolve("", path) != path
+                or not (path == suffix or path.endswith("/" + suffix))):
+            errors.append(f"{where}: `engine_log.{field}` records {record!r}, "
+                          f"expected a repo-scoped path ending in {suffix!r}")
     outcome, returncode = log.get("outcome"), log.get("returncode")
     if outcome != "exited" or type(returncode) is not int or returncode != 0:
         errors.append(
@@ -566,7 +577,8 @@ def _check_engine_log(log, row, where, errors):
         )
 
 
-def _check_corner(root, entry, row, request, source, label, run_valid, errors):
+def _check_corner(root, entry, row, request, source, label, run_valid,
+                  routed_provenance, errors):
     corner = row["corner"]
     where = f"{label} corner {corner!r}"
     before = len(errors)
@@ -594,6 +606,12 @@ def _check_corner(root, entry, row, request, source, label, run_valid, errors):
                 f"{status!r} and reports {count!r} {description}; "
                 "expected status 'ok' and integer count 0"
             )
+        sample = block.get("sample")
+        truncated, reason = block.get("truncated"), block.get("reason")
+        if sample != [] or truncated is not False or reason is not None:
+            errors.append(f"{where}: `constraint_completeness.{key}` has sample {sample!r}, "
+                          f"truncated {truncated!r}, reason {reason!r}. A complete check "
+                          "requires an empty sample, truncated false and no failure reason")
     deck = entry.get("deck")
     deck = deck if isinstance(deck, dict) else {}
     deck_name = deck.get("name")
@@ -609,6 +627,12 @@ def _check_corner(root, entry, row, request, source, label, run_valid, errors):
             f"found {deck_hash!r}"
         )
         deck_hash = None
+    if corner == NOMINAL_CORNER:
+        _check_routed_fields(where, entry, PNR_REPORT, routed_provenance,
+                             ("deck.name", "deck.content_hash"), errors)
+    elif deck_hash is not None and deck_hash == _field(routed_provenance, "deck.content_hash"):
+        errors.append(f"{where}: `deck.content_hash` {deck_hash} identifies the "
+                      f"{NOMINAL_CORNER!r} deck in {PNR_REPORT}")
     skew = entry.get("clock_skew_ns")
     if not _same(skew, 0):
         errors.append(
@@ -699,12 +723,10 @@ def _check_spef_annotation(annotation, where, errors):
 
 
 def _check_sdf_export(root, sdf, where, errors):
-    sdf = sdf if isinstance(sdf, dict) else {}
-    path, digest = sdf.get("path"), sdf.get("content_hash")
-    if (not isinstance(path, str) or not path.endswith(".sdf")
-            or not isinstance(digest, str)
-            or SHA256_RE.fullmatch(digest) is None):
-        errors.append(f"{where}: SDF export must record its path and SHA-256")
+    _check_repo_path(sdf, "sdf", EXPORTED_SDF, where, errors)
+    digest = _field(sdf, "content_hash")
+    if not isinstance(digest, str) or SHA256_RE.fullmatch(digest) is None:
+        errors.append(f"{where}: SDF export must record its SHA-256, found {digest!r}")
         return
     functional = _load(root, ASBUILT_REQUEST, errors)
     if functional is None:
@@ -756,15 +778,9 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
     label = f"{report_rel}: {name} run"
     _check_false_paths(report.get("false_path_from"), label,
                        "false_path_from", errors)
-    def_path = _field(report, "def_path.path")
-    if request["def"] != DEF or def_path != DEF:
-        errors.append(
-            f"{label}: DEF path is {def_path!r} in the report and "
-            f"{request['def']!r} in the request, not the committed {DEF}"
-        )
-    scope = _field(report, "def_path.scope")
-    if scope != "repo":
-        errors.append(f"{label}: `def_path.scope` is {scope!r}, expected 'repo' for {DEF}")
+    if request["def"] != DEF:
+        errors.append(f"{request_rel}: `def` selects {request['def']!r}, expected {DEF}")
+    _check_repo_path(report.get("def_path"), "def_path", DEF, label, errors)
     if report.get("verilog_path") is not None:
         errors.append(f"{label}: a routed DEF report must have no `verilog_path`, "
                       f"found {report['verilog_path']!r}")
@@ -778,8 +794,10 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             f"{label}: `provenance.input.content_hash` {digest!r} does not "
             f"identify the committed {DEF} (sha256:{def_hash})"
         )
-    _check_routed_fields(root, report_rel, report, PNR_REPORT,
+    route = _load(root, PNR_REPORT, errors)
+    _check_routed_fields(report_rel, report, PNR_REPORT, route,
                          ("provenance.pdk.name", "provenance.pdk.version"), errors)
+    routed_provenance = _field(route, "provenance")
     for key, request_key in (("hdl_toplevel", "toplevel"),
                              ("geometry_source", "geometry_source")):
         if report.get(key) != request[request_key]:
@@ -860,13 +878,7 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             errors.append(f"{request_rel}: the nominal run requires a SPEF input")
             treatment = "MISSING SPEF"
         else:
-            reported = (spef_path.get("path")
-                        if isinstance(spef_path, dict) else None)
-            if reported != spef:
-                errors.append(
-                    f"{label}: report spef_path {reported!r} differs from the "
-                    f"request's `spef` {spef!r}"
-                )
+            _check_repo_path(spef_path, "spef_path", spef, label, errors)
             if not (root / spef).is_file():
                 errors.append(f"{spef}: the SPEF the request names is missing")
             else:
@@ -913,7 +925,7 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             row.update(setup="MISSING", hold="MISSING")
         else:
             deck_hash = _check_corner(root, entry, row, request, source, label,
-                                      run_assumptions_valid, errors)
+                                      run_assumptions_valid, routed_provenance, errors)
             if corner == NOMINAL_CORNER:
                 nominal_deck_hash = deck_hash
             if deck_hash is not None:
