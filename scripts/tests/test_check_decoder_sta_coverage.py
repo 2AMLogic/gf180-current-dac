@@ -56,8 +56,8 @@ CORNERS = [
     "tt_025C_3v30",
     "ss_n40C_3v00",
     "ss_125C_3v00",
-    "ff_n40C_3v60",
     "ff_125C_3v60",
+    "ff_n40C_3v60",
 ]
 SUBSTITUTED_NETLIST = """module dac_digital (clk, din, t_q, b_q);
   input clk;
@@ -216,8 +216,8 @@ class MissingResults(ScratchTree):
                          [("tt_025C_3v30", "ok", "ok")])
 
     def test_missing_corner_in_the_request_fails_against_dr0008(self):
-        edit_json(self.tmp, REQUEST, lambda d: d["pdk"]["corners"].pop(3))
-        errors, _, _ = run_check(self.tmp)
+        edit_json(self.tmp, REQUEST, lambda d: d["pdk"]["corners"].remove("ff_n40C_3v60"))
+        errors, rows, _ = run_check(self.tmp)
         self.assertEqual(len(errors), 2, errors)
         self.assertIn(REQUEST, errors[0])
         self.assertIn(DR, errors[0])
@@ -226,20 +226,26 @@ class MissingResults(ScratchTree):
         self.assertIn(REPORT, errors[1])
         self.assertIn("'ff_n40C_3v60'", errors[1])
         self.assertIn("not declared", errors[1])
+        self.assertEqual([r["corner"] for r in rows if r["run"] == "standalone"],
+                         CORNERS)
+        self.assertEqual([(r["corner"], r["setup"], r["hold"]) for r in rows
+                          if (r["setup"], r["hold"]) != ("ok", "ok")],
+                         [("ff_n40C_3v60", "MISSING", "MISSING")])
 
     def test_undeclared_corner_in_the_request_fails_against_dr0008(self):
         def add_low_supply(doc):
             doc["pdk"]["corners"].append("ss_125C_1v62")
 
         edit_json(self.tmp, REQUEST, add_low_supply)
-        errors, _, _ = run_check(self.tmp)
-        self.assertEqual(len(errors), 2, errors)
+        errors, rows, out = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
         self.assertIn(REQUEST, errors[0])
         self.assertIn("missing []", errors[0])
         self.assertIn("undeclared ['ss_125C_1v62']", errors[0])
-        self.assertIn(REPORT, errors[1])
-        self.assertIn("'ss_125C_1v62'", errors[1])
-        self.assertIn("missing", errors[1])
+        self.assertEqual([r["corner"] for r in rows if r["run"] == "standalone"],
+                         CORNERS)
+        self.assertTrue(all((r["setup"], r["hold"]) == ("ok", "ok") for r in rows))
+        self.assertNotIn("ok     standalone run:", out)
 
     def test_duplicate_corner_row_fails(self):
         def duplicate(doc):
@@ -828,7 +834,7 @@ class InconsistentAssumptions(ScratchTree):
         self.assertTrue(any("'estimate'" in e and "expected 'none'" in e
                             for e in errors), errors)
         self.assertEqual({r["interconnect"] for r in rows[:5]},
-                         {"zero wire RC"})
+                         {"conflicting parasitics evidence"})
 
     def test_standalone_request_and_report_cannot_both_use_spef(self):
         annotated = json.loads((self.tmp / SDF_REPORT).read_text())
@@ -1573,6 +1579,46 @@ class ScriptEndToEnd(unittest.TestCase):
         self.assertIn("no hold result", r.stderr)
         self.assertNotIn("ok     standalone run", r.stdout)
         self.assertIn("ok     spef/sdf run: 1/1 corners", r.stdout)
+
+    def test_corner_missing_from_both_files_stays_in_dr0008_table(self):
+        missing = "ff_n40C_3v60"
+        edit_json(self.tmp, REQUEST, lambda d: d["pdk"]["corners"].remove(missing))
+        edit_json(self.tmp, REPORT, lambda d: d["corners"].remove(corner_of(d, missing)))
+
+        r = self.run_script(self.tmp)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn(f"missing ['{missing}']", r.stderr)
+        rows = [line.split() for line in r.stdout.splitlines()
+                if line.startswith("standalone  ")]
+        self.assertEqual([(row[1], row[4], row[5]) for row in rows],
+                         [(corner, "MISSING", "MISSING") if corner == missing
+                          else (corner, "ok", "ok") for corner in CORNERS])
+        self.assertNotIn("ok     standalone run:", r.stdout)
+        self.assertIn("ok     spef/sdf run: 1/1 corners", r.stdout)
+
+    def test_conflicting_power_parasitics_withhold_only_the_affected_corner(self):
+        for report, run, corner, actual, expected in (
+            (REPORT, "standalone", "ss_125C_3v00", "spef_annotated", "estimate_only"),
+            (SDF_REPORT, "spef/sdf", CORNERS[0], "estimate_only", "spef_annotated"),
+        ):
+            with self.subTest(run=run):
+                edit_json(self.tmp, report, lambda d: corner_of(d, corner)["power_basis"]
+                          .update(parasitics=actual))
+                r = self.run_script(self.tmp)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(f"{report}: {run} run corner '{corner}'", r.stderr)
+                self.assertIn("power_basis.parasitics", r.stderr)
+                self.assertIn(actual, r.stderr)
+                self.assertIn(expected, r.stderr)
+                rows = [line.split() for line in r.stdout.splitlines()
+                        if line.startswith(("standalone  ", "spef/sdf  "))]
+                uncovered = [(row[0], row[1], row[4], row[5]) for row in rows
+                             if row[4:6] != ["ok", "ok"]]
+                self.assertEqual(uncovered, [(run, corner, "MISSING", "MISSING")])
+                self.assertNotIn(f"ok     {run} run:", r.stdout)
+                if run == "spef/sdf":
+                    self.assertNotIn("182/182 nets", r.stdout)
+            shutil.copyfile(ROOT / report, self.tmp / report)
 
     def test_substituted_netlist_exits_one_naming_the_artifact(self):
         (self.tmp / ASBUILT_V).write_text(SUBSTITUTED_NETLIST)

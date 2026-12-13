@@ -185,8 +185,8 @@ run         corner        voltage  setup  hold  clock                           
 standalone  tt_025C_3v30  3.30 V   ok     ok    clk 10.0 ns (request), ideal clock  3.0/3.0 ns  zero wire RC
 standalone  ss_n40C_3v00  3.00 V   ok     ok    clk 10.0 ns (request), ideal clock  3.0/3.0 ns  zero wire RC
 standalone  ss_125C_3v00  3.00 V   ok     ok    clk 10.0 ns (request), ideal clock  3.0/3.0 ns  zero wire RC
-standalone  ff_n40C_3v60  3.60 V   ok     ok    clk 10.0 ns (request), ideal clock  3.0/3.0 ns  zero wire RC
 standalone  ff_125C_3v60  3.60 V   ok     ok    clk 10.0 ns (request), ideal clock  3.0/3.0 ns  zero wire RC
+standalone  ff_n40C_3v60  3.60 V   ok     ok    clk 10.0 ns (request), ideal clock  3.0/3.0 ns  zero wire RC
 ok     standalone run: 5/5 corners with setup and hold coverage, zero wire RC
 
 spef/sdf run: request verification/sta/sdf.request.json, report verification/sta/dac_digital.sdf.report.json

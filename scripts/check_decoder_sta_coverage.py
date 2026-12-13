@@ -382,16 +382,6 @@ def _check_request(root, run, rel, budget, errors):
                               f"{budget['output_delay_ns']} ns")
     else:
         request["io_text"] = "unknown I/O budget"
-    corners = request["corners"]
-    if (not isinstance(corners, list) or not corners
-            or not all(isinstance(c, str) and c for c in corners)):
-        errors.append(
-            f"{rel}: `pdk.corners` is missing or not a non-empty list of "
-            "corner names"
-        )
-        request["corners"] = None
-    elif len(set(corners)) != len(corners):
-        errors.append(f"{rel}: `pdk.corners` lists a corner twice")
     if request["def"] is None:
         errors.append(f"{rel}: `def` does not name a path inside the tree")
     if doc.get("spef") is not None and request["spef"] is None:
@@ -735,14 +725,20 @@ def _check_corner(root, entry, row, request, source, label, run_valid,
                       "analysis under the ideal-clock assumption")
         row["clock"] = "propagation recorded"
     _check_engine_log(entry.get("engine_log"), row, where, errors)
-    electrical = entry.get("electrical_checks")
-    parasitics = (electrical.get("parasitics_source")
-                  if isinstance(electrical, dict) else None)
+    parasitics = _field(entry, "electrical_checks.parasitics_source")
     if parasitics != source:
         errors.append(
             f"{where}: `electrical_checks.parasitics_source` is "
             f"{parasitics!r}, expected {source!r} for the run's "
             "interconnect treatment"
+        )
+    # Both pinned KLT versions record whether this corner's session read a SPEF.
+    power_parasitics = _field(entry, "power_basis.parasitics")
+    expected_power_parasitics = "spef_annotated" if source == "spef" else "estimate_only"
+    if power_parasitics != expected_power_parasitics:
+        errors.append(
+            f"{where}: `power_basis.parasitics` is {power_parasitics!r}, "
+            f"expected {expected_power_parasitics!r} for the run's interconnect treatment"
         )
     annotation = _check_corner_artifacts(root, entry, source, where, spef_counts, errors)
     # KLT emits these per-row fields only for an interconnect sweep.
@@ -753,6 +749,8 @@ def _check_corner(root, entry, row, request, source, label, run_valid,
         errors.append(f"{where}: interconnect sweep fields {sweep_fields!r} conflict "
                       f"with the request, which selects {expected}")
         row["interconnect"] = "unexpected interconnect sweep"
+    elif parasitics != source or power_parasitics != expected_power_parasitics:
+        row["interconnect"] = "conflicting parasitics evidence"
     else:
         row["interconnect"] += annotation
     valid_corner = run_valid and len(errors) == before
@@ -859,28 +857,8 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
     before = len(errors)
     request = _check_request(root, name, request_rel, budget, errors)
     report = _load(root, report_rel, errors)
-    if request is None or report is None or request["corners"] is None:
+    if request is None or report is None:
         return None
-    corners = request["corners"]
-    if name == STANDALONE and declared is not None:
-        missing = [c for c in declared if c not in corners]
-        extra = [c for c in corners if c not in declared]
-        if missing or extra:
-            errors.append(
-                f"{request_rel}: `pdk.corners` differs from the {DR} "
-                f"corner table: missing {missing}, undeclared {extra}"
-            )
-    if name == SPEF_SDF:
-        if corners != [NOMINAL_CORNER]:
-            errors.append(
-                f"{request_rel}: the {name} run requires the single-corner "
-                f"nominal set [{NOMINAL_CORNER!r}], found {corners!r}"
-            )
-        if declared is not None and NOMINAL_CORNER not in declared:
-            errors.append(
-                f"{request_rel}: nominal corner {NOMINAL_CORNER!r} "
-                f"is missing from the {DR} corner table"
-            )
     label = f"{report_rel}: {name} run"
     _check_false_paths(report.get("false_path_from"), label,
                        "false_path_from", errors)
@@ -998,6 +976,40 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
         source = "spef"
 
     run_assumptions_valid = len(errors) == before
+    # A corner-list error fails the run without discrediting other standalone rows.
+    before_corners = len(errors)
+    requested_corners = request["corners"]
+    if (not isinstance(requested_corners, list) or not requested_corners
+            or not all(isinstance(c, str) and c.strip() for c in requested_corners)):
+        errors.append(f"{request_rel}: `pdk.corners` is missing or not a "
+                      "non-empty list of corner names")
+        requested_corners = []
+    elif len(set(requested_corners)) != len(requested_corners):
+        errors.append(f"{request_rel}: `pdk.corners` lists a corner twice")
+
+    required_corners = requested_corners
+    if name == STANDALONE and declared is not None:
+        required_corners = declared
+        missing = [c for c in declared if c not in requested_corners]
+        extra = [c for c in requested_corners if c not in declared]
+        if missing or extra:
+            errors.append(
+                f"{request_rel}: `pdk.corners` differs from the {DR} "
+                f"corner table: missing {missing}, undeclared {extra}"
+            )
+    if name == SPEF_SDF:
+        if requested_corners != [NOMINAL_CORNER]:
+            errors.append(
+                f"{request_rel}: the {name} run requires the single-corner "
+                f"nominal set [{NOMINAL_CORNER!r}], found {requested_corners!r}"
+            )
+        if declared is not None and NOMINAL_CORNER not in declared:
+            errors.append(
+                f"{request_rel}: nominal corner {NOMINAL_CORNER!r} "
+                f"is missing from the {DR} corner table"
+            )
+        run_assumptions_valid = run_assumptions_valid and len(errors) == before_corners
+
     entries = report.get("corners")
     if not isinstance(entries, list):
         errors.append(f"{label}: `corners` is not a list")
@@ -1018,13 +1030,15 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
                 f"{label} corner {corner!r} appears {len(found)} times "
                 "(duplicate rows)"
             )
-        if corner not in corners:
+        if corner not in requested_corners:
             errors.append(
                 f"{label} corner {corner!r} is not declared by {request_rel}"
             )
+        elif corner not in required_corners:
+            errors.append(f"{label} corner {corner!r} is not in the {DR} corner table")
     nominal_deck_hash = None
     deck_hashes = {}
-    for corner in corners:
+    for corner in dict.fromkeys(required_corners):
         row = {"run": name, "corner": corner, "voltage": voltage(corner),
                "clock": clock_text, "io in/out": request["io_text"],
                "interconnect": treatment}
@@ -1036,6 +1050,8 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             row.update(setup="MISSING", hold="MISSING")
         elif len(matches) > 1:
             row.update(setup="AMBIGUOUS", hold="AMBIGUOUS")
+        elif corner not in requested_corners:
+            row.update(setup="MISSING", hold="MISSING")
         else:
             deck_hash = _check_corner(root, matches[0], row, request, source, label,
                                       run_assumptions_valid, routed_provenance,
