@@ -241,6 +241,13 @@ What each row rests on:
   both bounds for unmapped ports. It may be omitted when every port in that
   direction has explicit minimum and maximum bounds. Each port's effective
   bounds must match DR-0008 and agree across both runs.
+  The I/O column shows each run's requested input slew in ns.
+  `constraints.input_transition_ns` supplies the default for decoder data
+  inputs, and `constraints.input_transitions` overrides individual bits.
+  Slews must be finite, non-negative numbers. The retained reports omit the
+  applied driving cell and its Liberty pins. A request specifying a
+  `driving_cell` or a nonempty `driving_cells` map therefore withholds
+  setup and hold credit for that run.
   Explicit output loads appear in pF in that run's I/O column using its
   request. `constraints.output_load_pf` applies to outputs without an entry
   in `constraints.output_loads`. Every load must be a finite, non-negative

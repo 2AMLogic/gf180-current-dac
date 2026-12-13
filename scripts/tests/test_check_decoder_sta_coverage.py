@@ -1656,6 +1656,59 @@ class ScriptEndToEnd(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, "")
 
+    def test_invalid_input_drive_withholds_only_supplemental_coverage(self):
+        cell = "gf180mcu_fd_sc_mcu7t5v0__buf_1"
+        for settings, field in (
+            ({"input_transition_ns": -0.25}, "input_transition_ns"),
+            ({"driving_cell": {"cell": cell}}, "driving_cell.pin"),
+            ({"input_transition_ns": True}, "input_transition_ns"),
+            ({"input_transition_ns": 10**400}, "input_transition_ns"),
+            ({"input_transitions": []}, "input_transitions"),
+            ({"input_transitions": {"din[2]": None}}, "input_transitions['din[2]']"),
+            ({"input_transitions": {"clk": 0}}, "input_transitions['clk']"),
+            ({"input_transitions": {"t_q[1]": 0.25}}, "input_transitions['t_q[1]']"),
+            ({"driving_cells": []}, "driving_cells"),
+            ({"driving_cells": {"din[2]": {"pin": "Z"}}}, "driving_cells['din[2]'].cell"),
+        ):
+            with self.subTest(settings=settings):
+                shutil.copyfile(ROOT / SDF_REQUEST, self.tmp / SDF_REQUEST)
+                edit_json(self.tmp, SDF_REQUEST, lambda d: d["constraints"].update(settings))
+                r = self.run_script(self.tmp)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(f"{SDF_REQUEST}: `constraints.{field}`", r.stderr)
+                self.assertIn("ok     standalone run: 5/5 corners", r.stdout)
+                self.assertIn("spef/sdf tt_025C_3v30 3.30 V MISSING MISSING",
+                              " ".join(r.stdout.split()))
+                self.assertNotIn("ok     spef/sdf run:", r.stdout)
+
+    def test_table_shows_input_slew_for_each_run(self):
+        edit_json(self.tmp, REQUEST, lambda d: d["constraints"].update(
+            input_transition_ns=0.25))
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d["constraints"].update(
+            input_transition_ns=0, input_transitions={"din[1]": 0.5}, driving_cells={}))
+        r = self.run_script(self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        standalone, supplemental = r.stdout.split("\nspef/sdf run:", 1)
+        self.assertIn("input slew 0.25 ns (request)", standalone)
+        self.assertIn("input slew default 0 ns, din[1]=0.5 ns (request)", supplemental)
+
+    def test_unverified_driving_cells_withhold_only_requesting_run(self):
+        cell = {"cell": "gf180mcu_fd_sc_mcu7t5v0__buf_1", "pin": "Z", "input_pin": "I"}
+        for settings, field in (({"driving_cell": cell}, "driving_cell"),
+                                ({"driving_cells": {"din[2]": cell}}, "driving_cells['din[2]']")):
+            with self.subTest(field=field):
+                shutil.copyfile(ROOT / REQUEST, self.tmp / REQUEST)
+                edit_json(self.tmp, REQUEST, lambda d: d["constraints"].update(settings))
+                r = self.run_script(self.tmp)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(f"{REQUEST}: `constraints.{field}`", r.stderr)
+                self.assertIn(cell["cell"], r.stderr)
+                self.assertNotIn("ok     standalone run:", r.stdout)
+                rows = [line.split() for line in r.stdout.splitlines()
+                        if line.startswith("standalone  ")]
+                self.assertEqual([row[4:6] for row in rows], [["MISSING", "MISSING"]] * 5)
+                self.assertIn("ok     spef/sdf run: 1/1 corners", r.stdout)
+
     def test_invalid_supplemental_output_load_withholds_only_that_run(self):
         for value in (-0.25, True, "0.25", float("inf"), 10**400):
             with self.subTest(value=value):
