@@ -90,12 +90,9 @@ COLUMNS = ("run", "corner", "voltage", "setup", "hold", "clock", "io in/out",
 CORNER_RE = re.compile(r"^[a-z]{2}_n?\d+C_(\d)v(\d{2})$")
 SHA256_RE = re.compile(r"sha256:[0-9a-f]{64}")
 BUDGET_ROWS = (
-    ("clock_period_ns", r"^\|\s*clock period\s*\|\s*(\d+(?:\.\d+)?)\s*ns\b"),
-    ("input_delay_ns",
-     r"^\|\s*input arrival window[^|\n]*\|\s*(\d+(?:\.\d+)?)\s*ns\b"),
-    ("output_delay_ns",
-     (r"^\|\s*required output time[^|\n]*\|\s*(?:valid\s+)?"
-      r"(\d+(?:\.\d+)?)\s*ns\b")),
+    ("clock_period_ns", "clock period"),
+    ("input_delay_ns", "input arrival window"),
+    ("output_delay_ns", "required output time"),
 )
 
 
@@ -187,18 +184,60 @@ def voltage(corner):
     return f"{int(volts)}.{cents} V"
 
 
-def _table(text, first_cell):
-    """Rows of the first markdown table whose header cell is `first_cell`."""
-    lines = text.splitlines()
-    for i, line in enumerate(lines):
-        if re.match(rf"^\|\s*{re.escape(first_cell)}\s*\|", line):
-            rows = []
-            for row in lines[i + 2:]:
-                if not row.startswith("|"):
-                    break
-                rows.append([cell.strip() for cell in
-                             row.strip().strip("|").split("|")])
-            return rows
+def _active_dr_lines(text):
+    """Omit HTML comments and fenced examples, retaining line boundaries."""
+    fence = ""
+    in_comment = False
+    for line in text.splitlines():
+        if fence:
+            if re.fullmatch(rf" {{0,3}}{fence[0]}{{{len(fence)},}}[ \t]*", line):
+                fence = ""
+            yield ""
+            continue
+        opener = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if opener and not in_comment:
+            fence = opener[1]
+            yield ""
+            continue
+        visible = ""
+        while line:
+            if in_comment:
+                _, end, line = line.partition("-->")
+                in_comment = not end
+            else:
+                prefix, start, line = line.partition("<!--")
+                visible += prefix
+                in_comment = bool(start)
+        yield visible
+
+
+def _table(section, header, errors):
+    """Read a unique pipe table with the given leading column names."""
+    lines = []
+    for line in section.splitlines():
+        if "|" in line and not line.expandtabs().startswith("    "):
+            cells = line.strip().removeprefix("|").removesuffix("|").split("|")
+            lines.append([cell.strip() for cell in cells])
+        else:
+            lines.append([])
+    tables = []
+    for i, (cells, separator) in enumerate(zip(lines, lines[1:])):
+        if (cells[:len(header)] != header or len(separator) != len(cells)
+                or not all(re.fullmatch(r":?-+:?", cell) for cell in separator)):
+            continue
+        rows = []
+        for row in lines[i + 2:]:
+            if not row:
+                break
+            rows.append(row)
+        tables.append(rows)
+    label = "| " + " | ".join(header) + " | ..."
+    if len(tables) > 1:
+        errors.append(f"{DR}: multiple `{label}` tables in the Decision section")
+    elif not tables or not tables[0]:
+        errors.append(f"{DR}: no `{label}` table with data in the Decision section")
+    else:
+        return tables[0]
     return None
 
 
@@ -219,12 +258,17 @@ def _check_dr(root, errors):
     text = _read(root, DR, errors)
     if text is None:
         return None
-    rows = _table(text, "corner")
-    if not rows:
-        errors.append(
-            f"{DR}: no `| corner | ...` table; cannot read the declared "
-            "corner list"
-        )
+    text = "\n".join(_active_dr_lines(text))
+    sections = re.split(r"^ {0,3}##[ \t]+Decision(?:[ \t]+#+)?[ \t]*$",
+                        text, flags=re.M)
+    if len(sections) != 2:
+        errors.append(f"{DR}: expected one `## Decision` section, found {len(sections) - 1}")
+        return None
+    decision = re.split(r"^ {0,3}#{1,2}(?:[ \t]|$)", sections[1],
+                        maxsplit=1, flags=re.M)[0]
+    rows = _table(decision, ["corner"], errors)
+    fields = _table(decision, ["Field", "Value"], errors)
+    if rows is None or fields is None:
         return None
     corners = []
     for row in rows:
@@ -238,11 +282,21 @@ def _check_dr(root, errors):
             errors.append(f"{DR}: corner {corner!r} is listed twice")
         corners.append(corner)
     budget = {}
-    for key, pattern in BUDGET_ROWS:
-        m = re.search(pattern, text, re.M)
-        if m is not None:
+    unreadable = []
+    for key, label in BUDGET_ROWS:
+        matches = [row for row in fields
+                   if row[0].partition(",")[0].strip().casefold() == label]
+        if len(matches) > 1:
+            errors.append(f"{DR}: duplicate decision table rows for `{key}`")
+            continue
+        value = matches[0][1] if matches and len(matches[0]) > 1 else ""
+        if key == "output_delay_ns":
+            value = re.sub(r"^valid\s+", "", value)
+        m = re.match(r"(\d+(?:\.\d+)?)\s*ns\b", value)
+        if m:
             budget[key] = float(m.group(1))
-    unreadable = [f"`{key}`" for key, _ in BUDGET_ROWS if key not in budget]
+        else:
+            unreadable.append(f"`{key}`")
     if unreadable:
         errors.append(
             f"{DR}: cannot read the decision table rows for "

@@ -1256,6 +1256,58 @@ class InconsistentAssumptions(ScratchTree):
             DR in e and "'ss_125C_1v62'" in e and "3.3 V" in e
             for e in errors), errors)
 
+    def test_requests_are_checked_against_the_active_clock_row(self):
+        path = self.tmp / DR
+        original = path.read_text()
+        clock = next(line for line in original.splitlines() if line.startswith("| clock period"))
+        updated = original.replace(clock, clock.replace("10.0 ns", "12.0 ns"))
+        for example in (f"<!--\n{clock}\n-->", clock, f"```markdown\n{clock}\n```"):
+            with self.subTest(example=example):
+                path.write_text(updated.replace("| Field |", f"{example}\n\n| Field |", 1))
+                errors, rows, out = run_check(self.tmp)
+                for request in (REQUEST, SDF_REQUEST):
+                    self.assertTrue(any(request + ":" in e and "clock_period_ns" in e
+                                        and "12.0" in e for e in errors), errors)
+                self.assertEqual([(r["setup"], r["hold"]) for r in rows],
+                                 [("MISSING", "MISSING")] * 6)
+                self.assertNotIn("corners with setup and hold coverage", out)
+
+    def test_duplicate_budget_declarations_withhold_coverage(self):
+        path = self.tmp / DR
+        original = path.read_text()
+        for label, field in (("clock period", "clock_period_ns"),
+                             ("input arrival window", "input_delay_ns"),
+                             ("required output time", "output_delay_ns")):
+            with self.subTest(field=field):
+                row = next(line for line in original.splitlines() if line.startswith(f"| {label}"))
+                old_value = "10.0 ns" if label == "clock period" else "3.0 ns"
+                path.write_text(original.replace(row, row + "\n" + row.replace(old_value, "12.0 ns")))
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(DR in e and "duplicate" in e and field in e for e in errors),
+                                errors)
+                self.assertEqual([(r["setup"], r["hold"]) for r in rows],
+                                 [("UNVERIFIED", "UNVERIFIED")] * 6)
+                self.assertNotIn("corners with setup and hold coverage", out)
+
+    def test_only_one_visible_corner_table_in_the_decision_can_declare_coverage(self):
+        path = self.tmp / DR
+        original = path.read_text()
+        table = "| corner |" + original.split("| corner |", 1)[1].split("\n\n", 1)[0]
+        for replacement, elsewhere, diagnostic in (
+            (f"<!--\n{table}\n-->", "", "no"),
+            (f"~~~markdown\n{table}\n~~~", "", "no"),
+            ("", table, "no"),
+            (f"{table}\n\n{table}", "", "multiple"),
+        ):
+            with self.subTest(replacement=replacement, elsewhere=elsewhere):
+                path.write_text(original.replace(table, replacement) + "\n" + elsewhere)
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(DR in e and f"{diagnostic} `| corner |" in e
+                                    for e in errors), errors)
+                self.assertEqual([(r["setup"], r["hold"]) for r in rows],
+                                 [("UNVERIFIED", "UNVERIFIED")] * 6)
+                self.assertNotIn("corners with setup and hold coverage", out)
+
 
 ASBUILT_HEX = (
     "bb51f8880448be28aebd37eece82494295dcaf61ea231ba3012f6db8bb1ffa4b")
