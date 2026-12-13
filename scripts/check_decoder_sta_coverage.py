@@ -13,7 +13,7 @@ only (stdlib; no klt, PDK, network or tool run), and fails unless:
 - the five-corner standalone report holds one row per declared corner with a
   constrained, complete setup and a hold result (no `1e+39` sentinel), and
   the SPEF/SDF report holds one supplemental row at the nominal corner.
-  Each corner has successful constraint checks and engine exit, and each
+  Each corner has successful constraint checks and a distinct engine run, and each
   worst path agrees with its engine check role and aggregate slack. Both
   runs identify the same nominal library by digest and match the routed
   design's cell library, PDK variant and PDK version;
@@ -90,8 +90,6 @@ BUDGET_ROWS = (
      (r"^\|\s*required output time[^|\n]*\|\s*(?:valid\s+)?"
       r"(\d+(?:\.\d+)?)\s*ns\b")),
 )
-CONSTRAINTS = ("clock_port", "clock_period_ns", "input_delay_ns",
-               "output_delay_ns")
 
 
 def _read(root, rel, errors):
@@ -237,37 +235,51 @@ def _check_dr(root, errors):
             "status": status.group(1) if status else "unknown"}
 
 
-def _check_port_delays(constraints, budget, rel, errors):
+def _effective_delays(constraints, side, expected, rel, errors):
+    """Resolve KLT's scalar default only for ports absent from the map."""
     bounds = ("min_ns", "max_ns")
-    for side, ports in DELAY_PORTS.items():
-        key = f"{side}_delays"
-        overrides = constraints.get(key)
-        if overrides is None:
+    ports = DELAY_PORTS[side]
+    key = f"{side}_delays"
+    field = f"constraints.{key}"
+    overrides = constraints.get(key)
+    if overrides is None:
+        overrides = {}
+    if not isinstance(overrides, dict):
+        errors.append(f"{rel}: `{field}` must map port names to delay bounds")
+        overrides = {}
+
+    scalar_key = f"{side}_delay_ns"
+    scalar = constraints.get(scalar_key)
+    unmapped = sorted(ports - overrides.keys())
+    if scalar is not None and (not _number(scalar) or scalar < 0):
+        errors.append(f"{rel}: `constraints.{scalar_key}` must be a finite "
+                      f"non-negative number, found {scalar!r}")
+    elif unmapped:
+        if scalar is None:
+            errors.append(f"{rel}: missing `constraints.{scalar_key}` leaves "
+                          f"{', '.join(unmapped)} unconstrained")
+        elif expected is not None and not _same(scalar, expected):
+            errors.append(f"{rel}: `constraints.{scalar_key}` is {scalar!r}, "
+                          f"but DR-0008 sets it to {expected!r} for "
+                          f"{', '.join(unmapped)}")
+    effective = {port: (scalar, scalar) for port in unmapped}
+    for port, delays in overrides.items():
+        where = f"{field}[{port!r}]"
+        if port not in ports:
+            errors.append(f"{rel}: `{where}` must name a DR-0008 {side} port")
             continue
-        field = f"constraints.{key}"
-        if not isinstance(overrides, dict):
-            errors.append(f"{rel}: `{field}` must map port names to delay bounds")
+        if not isinstance(delays, dict) or delays.keys() - bounds:
+            errors.append(f"{rel}: `{where}` must contain only "
+                          "`min_ns` and `max_ns` bounds")
+            effective[port] = (None, None)
             continue
-        expected = budget.get(f"{side}_delay_ns")
-        for port, delays in overrides.items():
-            where = f"{field}[{port!r}]"
-            if port not in ports:
-                errors.append(f"{rel}: `{where}` must name a DR-0008 {side} port")
-            if not isinstance(delays, dict) or delays.keys() - bounds:
-                errors.append(
-                    f"{rel}: `{where}` must contain only `min_ns` and `max_ns` bounds"
-                )
-                continue
-            # KLT excludes mapped ports from the scalar delay. An omitted
-            # bound on a mapped port is unconstrained.
-            for bound in bounds:
-                value = delays.get(bound)
-                if expected is not None and not _same(value, expected):
-                    actual = f"{value!r} ns" if bound in delays else "unconstrained"
-                    errors.append(
-                        f"{rel}: `{where}.{bound}` is {actual}; "
-                        f"DR-0008 requires {expected} ns"
-                    )
+        effective[port] = (delays.get("min_ns"), delays.get("max_ns"))
+        for bound, value in zip(bounds, effective[port]):
+            if expected is not None and not _same(value, expected):
+                actual = f"{value!r} ns" if bound in delays else "unconstrained"
+                errors.append(f"{rel}: `{where}.{bound}` is {actual}; "
+                              f"DR-0008 requires {expected} ns")
+    return effective
 
 
 def _check_false_paths(exclusions, rel, field, errors):
@@ -343,24 +355,21 @@ def _check_request(root, run, rel, budget, errors):
         "clock_port": port,
         "clock_period_ns": period,
     }
-    for key in ("input_delay_ns", "output_delay_ns"):
-        request[key] = constraints.get(key)
-        if not _number(request[key]):
-            errors.append(
-                f"{rel}: `constraints.{key}` is missing or malformed"
-            )
-        elif key in budget and not _same(request[key], budget[key]):
-            errors.append(f"{rel}: `constraints.{key}` is {request[key]!r}, "
-                          f"but DR-0008 sets it to {budget[key]!r}")
     _check_false_paths(constraints.get("false_path_from"), rel,
                        "constraints.false_path_from", errors)
     before = len(errors)
-    _check_port_delays(constraints, budget, rel, errors)
-    if len(errors) == before:
-        request["io_text"] = (f"{request['input_delay_ns']}/"
-                              f"{request['output_delay_ns']} ns")
-    else:
+    request["delays"] = {
+        side: _effective_delays(constraints, side, budget.get(f"{side}_delay_ns"),
+                                rel, errors)
+        for side in DELAY_PORTS
+    }
+    if len(errors) != before:
         request["io_text"] = "invalid I/O delay overrides"
+    elif "input_delay_ns" in budget and "output_delay_ns" in budget:
+        request["io_text"] = (f"{budget['input_delay_ns']}/"
+                              f"{budget['output_delay_ns']} ns")
+    else:
+        request["io_text"] = "unknown I/O budget"
     corners = request["corners"]
     if (not isinstance(corners, list) or not corners
             or not all(isinstance(c, str) and c for c in corners)):
@@ -521,6 +530,42 @@ def _result(entry, check, where, errors):
     return True
 
 
+def _check_engine_log(log, row, where, errors):
+    log = log if isinstance(log, dict) else {}
+    invocation = log.get("invocation_id")
+    if isinstance(invocation, str) and re.fullmatch(r"[0-9a-f]{32}", invocation):
+        row["invocation_id"] = invocation
+    else:
+        errors.append(f"{where}: invalid `engine_log.invocation_id` {invocation!r}")
+
+    tag = f"{Path(DEF).stem}__{row['corner']}"
+    script = f"sta_{tag}.tcl"
+    if log.get("script_name") != script:
+        errors.append(f"{where}: `engine_log.script_name` is "
+                      f"{log.get('script_name')!r}, expected {script!r}")
+    # External and unretained paths may be withheld. When recorded, the
+    # filenames and log directory must identify this script and invocation.
+    suffixes = {"script_path": script, "metrics_path": f"{tag}_metrics.json"}
+    if "invocation_id" in row:
+        directory = f"openroad-logs/{invocation}"
+        suffixes.update(directory=directory, stdout_path=f"{directory}/stdout.log",
+                        stderr_path=f"{directory}/stderr.log",
+                        metadata_path=f"{directory}/invocation.json")
+    for field, suffix in suffixes.items():
+        path = _field(log, f"{field}.path")
+        if path is None:
+            continue
+        if not isinstance(path, str) or not (path == suffix or path.endswith("/" + suffix)):
+            errors.append(f"{where}: `engine_log.{field}` records {path!r}, "
+                          f"expected a path ending in {suffix!r}")
+    outcome, returncode = log.get("outcome"), log.get("returncode")
+    if outcome != "exited" or type(returncode) is not int or returncode != 0:
+        errors.append(
+            f"{where}: `engine_log` records outcome {outcome!r} and "
+            f"returncode {returncode!r}; expected 'exited' and integer 0"
+        )
+
+
 def _check_corner(root, entry, row, request, source, label, run_valid, errors):
     corner = row["corner"]
     where = f"{label} corner {corner!r}"
@@ -575,14 +620,7 @@ def _check_corner(root, entry, row, request, source, label, run_valid, errors):
         errors.append(f"{where}: `clock_propagation` records a propagated "
                       "analysis under the ideal-clock assumption")
         row["clock"] = "propagation recorded"
-    log = entry.get("engine_log")
-    log = log if isinstance(log, dict) else {}
-    outcome, returncode = log.get("outcome"), log.get("returncode")
-    if outcome != "exited" or type(returncode) is not int or returncode != 0:
-        errors.append(
-            f"{where}: `engine_log` records outcome {outcome!r} and "
-            f"returncode {returncode!r}; expected 'exited' and integer 0"
-        )
+    _check_engine_log(entry.get("engine_log"), row, where, errors)
     electrical = entry.get("electrical_checks")
     parasitics = (electrical.get("parasitics_source")
                   if isinstance(electrical, dict) else None)
@@ -895,6 +933,21 @@ def _print_table(rows):
         print("  ".join(c.ljust(w) for c, w in zip(line, widths)).rstrip())
 
 
+def _check_distinct_invocations(rows, errors):
+    by_invocation = {}
+    for row in rows:
+        if "invocation_id" in row:
+            by_invocation.setdefault(row["invocation_id"], []).append(row)
+    reports = {name: report for name, _, report in RUNS}
+    for invocation, matches in by_invocation.items():
+        if len(matches) > 1:
+            locations = ", ".join(f"{reports[r['run']]} corner {r['corner']!r}"
+                                  for r in matches)
+            errors.append(f"`engine_log.invocation_id` {invocation} is shared by {locations}")
+            for row in matches:
+                row.update(setup="MISSING", hold="MISSING")
+
+
 def check_sta_coverage(errors, root=None):
     """The digital STA records cover DR-0008's corners and bind to the routed
     implementation (issue #248). Appends one message per finding to
@@ -941,7 +994,9 @@ def check_sta_coverage(errors, root=None):
     second = runs[1]["request"] if runs[1] else None
     run_before = len(errors)
     if first is not None and second is not None:
-        shared = [(f"constraints.{key}", key) for key in CONSTRAINTS] + [
+        shared = [
+            ("constraints.clock_port", "clock_port"),
+            ("constraints.clock_period_ns", "clock_period_ns"),
             ("def", "def"), ("hdl_toplevel", "toplevel"),
             ("geometry_source", "geometry_source"),
             ("pdk.cell_library", "cell_library"),
@@ -952,6 +1007,12 @@ def check_sta_coverage(errors, root=None):
                     f"{RUNS[1][1]}: `{field}` is {second[key]!r}; the "
                     f"standalone request has {first[key]!r}"
                 )
+        for side, ports in DELAY_PORTS.items():
+            left, right = first["delays"][side], second["delays"][side]
+            different = sorted(port for port in ports if left[port] != right[port])
+            if different:
+                errors.append(f"{RUNS[1][1]}: effective {side} delay bounds differ "
+                              f"from the standalone request for {', '.join(different)}")
         for index in (0, 1):
             engine, version = runs[index]["engine"]
             if (not isinstance(engine, str) or not engine
@@ -991,6 +1052,7 @@ def check_sta_coverage(errors, root=None):
             )
     shared_clean = (declaration_clean and pairing_clean and netlist_clean
                     and len(errors) == run_before)
+    _check_distinct_invocations(rows, errors)
 
     for (name, request_rel, report_rel), run_clean in zip(RUNS, clean):
         run_rows = [r for r in rows if r["run"] == name]

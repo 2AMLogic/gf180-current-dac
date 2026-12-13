@@ -451,6 +451,48 @@ class InconsistentAssumptions(ScratchTree):
         self.assertIn("ok     standalone run: 5/5 corners", out)
         self.assertIn("ok     spef/sdf run: 1/1 corners", out)
 
+    def test_fully_mapped_ports_do_not_use_the_scalar_default(self):
+        _, _, baseline = run_check(ROOT)
+        ports = {"input": [f"din[{i}]" for i in range(10)],
+                 "output": [f"b_q[{i}]" for i in range(4)] +
+                           [f"t_q[{i}]" for i in range(63)]}
+        for side, names in ports.items():
+            def remap(doc):
+                constraints = doc["constraints"]
+                constraints.pop(f"{side}_delay_ns")
+                constraints[f"{side}_delays"] = {
+                    port: {"min_ns": 3, "max_ns": 3} for port in names}
+
+            with self.subTest(side=side):
+                shutil.copyfile(ROOT / SDF_REQUEST, self.tmp / SDF_REQUEST)
+                edit_json(self.tmp, SDF_REQUEST, remap)
+                errors, _, out = run_check(self.tmp)
+                self.assertEqual(errors, [])
+                self.assertEqual(out, baseline)
+                edit_json(self.tmp, SDF_REQUEST, lambda d:
+                          d["constraints"].update({f"{side}_delay_ns": 8}))
+                errors, _, out = run_check(self.tmp)
+                self.assertEqual(errors, [])
+                self.assertEqual(out, baseline)
+
+    def test_incomplete_delay_map_without_default_names_the_unconstrained_bit(self):
+        def partial_map(doc):
+            constraints = doc["constraints"]
+            del constraints["input_delay_ns"]
+            constraints["input_delays"] = {
+                f"din[{i}]": {"min_ns": 3.0, "max_ns": 3.0} for i in range(9)}
+            del constraints["input_delays"]["din[4]"]["min_ns"]
+
+        edit_json(self.tmp, SDF_REQUEST, partial_map)
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any("din[4]" in e and "min_ns" in e and
+                            "unconstrained" in e for e in errors), errors)
+        self.assertTrue(any("din[9]" in e and "unconstrained" in e
+                            for e in errors), errors)
+        self.assertTrue(any("standalone" in e and "din[4]" in e
+                            and "din[9]" in e for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
     def test_request_or_report_cannot_exclude_decoder_inputs(self):
         cases = (
             (REQUEST, "standalone", True),
@@ -879,8 +921,8 @@ class InconsistentAssumptions(ScratchTree):
             SDF_REPORT in e and "25Q1-0000-g000000000" in e
             and "26Q3-1510-g6cb3f2b704" in e for e in errors), errors)
         self.assertTrue(any(
-            SDF_REQUEST in e and "`constraints.input_delay_ns` is 2.5" in e
-            and "standalone request has 3.0" in e for e in errors), errors)
+            SDF_REQUEST in e and "effective input delay bounds differ" in e
+            and "standalone request" in e and "din[9]" in e for e in errors), errors)
         self.assertTrue(any(
             SDF_REQUEST in e and "but DR-0008 sets it to 3.0" in e
             for e in errors), errors)
@@ -970,6 +1012,49 @@ ASBUILT_HEX = (
 
 
 class EvidenceIdentity(ScratchTree):
+    def test_reused_engine_invocation_invalidates_both_corners(self):
+        def copy_measurement(doc):
+            nominal = corner_of(doc, CORNERS[0])
+            slow = corner_of(doc, CORNERS[2])
+            slow.update(nominal, corner=slow["corner"], deck=slow["deck"])
+
+        edit_json(self.tmp, REPORT, copy_measurement)
+        errors, rows, out = run_check(self.tmp)
+        self.assertTrue(any("invocation_id" in e and CORNERS[0] in e
+                            and CORNERS[2] in e for e in errors), errors)
+        for row in rows:
+            reused = (row["run"] == "standalone" and
+                      row["corner"] in (CORNERS[0], CORNERS[2]))
+            wanted = "MISSING" if reused else "ok"
+            self.assertEqual((row["setup"], row["hold"]), (wanted, wanted))
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertIn("ok     spef/sdf run: 1/1", out)
+
+    def test_supplemental_nominal_needs_a_separate_invocation(self):
+        nominal = corner_of(json.loads((self.tmp / REPORT).read_text()), CORNERS[0])
+        invocation = nominal["engine_log"]["invocation_id"]
+        edit_json(self.tmp, SDF_REPORT, lambda d: d["corners"][0]["engine_log"]
+                  .update(invocation_id=invocation))
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(invocation in e and REPORT in e and SDF_REPORT in e
+                            for e in errors), errors)
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_engine_log_requires_an_invocation_and_the_corner_script(self):
+        for field, value in (("invocation_id", None), ("invocation_id", " "),
+                             ("script_name", "sta_dac_digital__tt_025C_3v30.tcl"),
+                             ("metadata_path", {"path": "other/invocation.json"}),
+                             ("script_path", {"path": "nominal.tcl"})):
+            with self.subTest(field=field, value=value):
+                shutil.copyfile(ROOT / REPORT, self.tmp / REPORT)
+                edit_json(self.tmp, REPORT, lambda d: corner_of(d, CORNERS[2])
+                          ["engine_log"].update({field: value}))
+                errors, rows, _ = run_check(self.tmp)
+                self.assertTrue(any(field in e and CORNERS[2] in e for e in errors), errors)
+                row = next(r for r in rows if r["corner"] == CORNERS[2])
+                self.assertEqual((row["setup"], row["hold"]), ("MISSING", "MISSING"))
+
     def test_one_deck_digest_under_two_corners_fails(self):
         nominal = json.loads((self.tmp / REPORT).read_text())
         digest = corner_of(nominal, "tt_025C_3v30")["deck"]["content_hash"]

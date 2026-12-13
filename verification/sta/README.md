@@ -207,7 +207,9 @@ What each row rests on:
 - **Setup and hold.** A row counts as covered only when `timing_status` is
   `constrained` and `constraint_completeness` is `complete`. Both endpoint
   and register checks must have status `ok` and count zero, and the engine
-  log must record `exited` with return code zero. The worst setup and hold
+  log must record `exited` with return code zero. Each row must identify
+  its corner's Tcl script and a distinct engine invocation across both
+  reports, including the two nominal rows. The worst setup and hold
   slacks and the corresponding path slacks must be finite and below the
   unconstrained sentinel in magnitude. Each path must name its startpoint
   and endpoint and pair its setup or hold check type with the corresponding
@@ -231,8 +233,10 @@ What each row rests on:
   its request. The layout pin reads the scalar clock port and period. The
   supplemental pin also accepts one `{port, period_ns}` entry in
   `constraints.clocks`. A request combining the two forms fails.
-  A per-port delay override replaces both scalar bounds for
-  that port. Both explicit bounds must match the DR-0008 budget.
+  The table shows the effective input and output delays. A scalar supplies
+  both bounds for unmapped ports. It may be omitted when every port in that
+  direction has explicit minimum and maximum bounds. Each port's effective
+  bounds must match DR-0008 and agree across both runs.
   Requests and reports must time paths from every decoder data input.
   The runs share DR-0008's constraints, DEF, toplevel, cell library and engine.
 - **Interconnect and SDF.** The standalone run must show zero wire RC,
