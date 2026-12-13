@@ -1656,6 +1656,49 @@ class ScriptEndToEnd(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stderr, "")
 
+    def test_invalid_supplemental_output_load_withholds_only_that_run(self):
+        for value in (-0.25, True, "0.25", float("inf"), 10**400):
+            with self.subTest(value=value):
+                edit_json(self.tmp, SDF_REQUEST,
+                          lambda d: d["constraints"].update(output_load_pf=value))
+                r = self.run_script(self.tmp)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(f"{SDF_REQUEST}: `constraints.output_load_pf`", r.stderr)
+                self.assertIn("must be a finite non-negative number", r.stderr)
+                self.assertIn("ok     standalone run: 5/5 corners", r.stdout)
+                self.assertNotIn("ok     spef/sdf run:", r.stdout)
+                self.assertIn("spef/sdf tt_025C_3v30 3.30 V MISSING MISSING",
+                              " ".join(r.stdout.split()))
+
+    def test_table_shows_requested_output_loads_for_each_run(self):
+        edit_json(self.tmp, REQUEST, lambda d: d["constraints"].update(
+            output_loads={"b_q[1]": 0}))
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d["constraints"].update(
+            output_load_pf=0.25, output_loads={"t_q[0]": 0.5}))
+        r = self.run_script(self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        standalone, supplemental = r.stdout.split("\nspef/sdf run:", 1)
+        self.assertIn("output load b_q[1]=0 pF (request)", standalone)
+        self.assertIn("output load default 0.25 pF, t_q[0]=0.5 pF (request)",
+                      supplemental)
+        self.assertIn("ok     standalone run: 5/5 corners", standalone)
+        self.assertIn("ok     spef/sdf run: 1/1 corners", supplemental)
+
+    def test_output_load_overrides_require_valid_decoder_outputs_and_values(self):
+        for loads, field in (
+            ([], "output_loads"),
+            ({"din[0]": 0.25}, "output_loads['din[0]']"),
+            ({"b_q[0]": None}, "output_loads['b_q[0]']"),
+        ):
+            with self.subTest(loads=loads):
+                edit_json(self.tmp, SDF_REQUEST,
+                          lambda d: d["constraints"].update(output_loads=loads))
+                r = self.run_script(self.tmp)
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertIn(f"{SDF_REQUEST}: `constraints.{field}`", r.stderr)
+                self.assertIn("ok     standalone run: 5/5 corners", r.stdout)
+                self.assertNotIn("ok     spef/sdf run:", r.stdout)
+
     def test_missing_hold_result_exits_one_naming_the_corner(self):
         def drop(doc):
             corner_of(doc, "ff_125C_3v60")["worst_hold_slack_ns"] = None

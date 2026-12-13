@@ -241,6 +241,11 @@ What each row rests on:
   both bounds for unmapped ports. It may be omitted when every port in that
   direction has explicit minimum and maximum bounds. Each port's effective
   bounds must match DR-0008 and agree across both runs.
+  Explicit output loads appear in pF in that run's I/O column using its
+  request. `constraints.output_load_pf` applies to outputs without an entry
+  in `constraints.output_loads`. Every load must be a finite, non-negative
+  number and each override must name a decoder output bit. Invalid loads
+  withhold coverage for that run. Both committed requests omit these fields.
   Requests and reports must time paths from every decoder data input.
   Both STA reports must match the engine and build recorded by the routed
   P&R report, as required for the timing comparison in #150.

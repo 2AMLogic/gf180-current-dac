@@ -9,7 +9,8 @@ only (stdlib; no klt, PDK, network or tool run), and fails unless:
 - `verification/sta/request.json` declares exactly the 3.3 V-family corner
   table of DR-0008, and both STA requests carry DR-0008's clock port, period
   and effective I/O delays (the reports omit the I/O delays, so the request
-  is their source). Neither run excludes decoder data inputs from timing;
+  is their source). The table also shows any explicit output loads from the
+  requests. Neither run excludes decoder data inputs from timing;
 - the five-corner standalone report holds one row per declared corner with a
   constrained, complete setup and a hold result (no `1e+39` sentinel), and
   the SPEF/SDF report holds one supplemental row at the nominal corner.
@@ -293,6 +294,46 @@ def _effective_delays(constraints, side, expected, rel, errors):
     return effective
 
 
+def _output_load_text(constraints, rel, errors):
+    """Validate and show the output loads supplied by the STA request."""
+    before = len(errors)
+    default = constraints.get("output_load_pf")
+    overrides = constraints.get("output_loads")
+    if overrides is None:
+        overrides = {}
+    if not isinstance(overrides, dict):
+        errors.append(f"{rel}: `constraints.output_loads` must map output "
+                      "port names to loads")
+        overrides = {}
+
+    ports = DELAY_PORTS["output"]
+    fields = [("output_load_pf", default)] if default is not None else []
+    for port, load in overrides.items():
+        field = f"output_loads[{port!r}]"
+        if port not in ports:
+            errors.append(f"{rel}: `constraints.{field}` must name a DR-0008 output port")
+        fields.append((field, load))
+    for field, load in fields:
+        try:
+            valid = _number(load) and load >= 0 and math.isfinite(load)
+        except OverflowError:
+            valid = False
+        if not valid:
+            errors.append(f"{rel}: `constraints.{field}` must be a finite "
+                          f"non-negative number, found {load!r}")
+    if len(errors) != before:
+        return "invalid output loads"
+    if not fields:
+        return None
+
+    loads = []
+    if default is not None and ports - overrides.keys():
+        kind = "default " if overrides else ""
+        loads.append(f"{kind}{default} pF")
+    loads.extend(f"{port}={load} pF" for port, load in sorted(overrides.items()))
+    return f"output load {', '.join(loads)} (request)"
+
+
 def _check_false_paths(exclusions, rel, field, errors):
     # The only non-clock inputs in dac_digital are the DR-0008 data ports.
     if exclusions is not None and exclusions != []:
@@ -382,6 +423,9 @@ def _check_request(root, run, rel, budget, errors):
                               f"{budget['output_delay_ns']} ns")
     else:
         request["io_text"] = "unknown I/O budget"
+    load_text = _output_load_text(constraints, rel, errors)
+    if load_text is not None:
+        request["io_text"] += f", {load_text}"
     if request["def"] is None:
         errors.append(f"{rel}: `def` does not name a path inside the tree")
     if doc.get("spef") is not None and request["spef"] is None:
