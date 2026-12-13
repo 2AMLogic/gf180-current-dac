@@ -8,12 +8,12 @@ The body below is a snapshot of GitHub label state as of the last merged docs-ma
 <!-- Maintained automatically by the Guide triage agent. Manual edits are fine but may be overwritten. -->
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-07T03:15:04Z (snapshot; compare against live labels)_
+_Generated: 2026-12-13T13:45:05Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-- **#238**: chore(loom): resync installed Loom to v0.20.96 plus the migration test fix *(held: champion merge-risk hold)*
+_None._
 
 ## Very Important
 
@@ -44,19 +44,19 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#22**: Open the spec ratification PR for DR-0001..DR-0005 and get both key reviews
+- **#248**: T1 item 5 — reconcile decoder STA records with the corner matrix
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
 - **#29**: docs(spec): add ratification packet for the key reviews *(held)*
-- **#241**: chore(loom): resync installed Loom to v0.20.101
 
 ## Approved (Awaiting Merge)
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-- **#238**: chore(loom): resync installed Loom to v0.20.96 plus the migration test fix *(held: champion merge-risk hold)*
+_None._
 
 ## Proposed
 
@@ -65,10 +65,11 @@ Issues carrying `loom:curated`.
 - **#2**: Draft and ratify the target spec *(curated)* *(held)*
 - **#6**: Track the gap to T1 (klayout-tools design-evidence-tiers.md) *(curated)*
 - **#22**: Open the spec ratification PR for DR-0001..DR-0005 and get both key reviews *(curated)*
+- **#248**: T1 item 5 — reconcile decoder STA records with the corner matrix *(curated)*
 
 ## Proposed (Architect / Hermit)
 
-- **#146**: Scope the work-log citation cache to one check *(hermit)* *(held)*
+_None._
 
 ## Epics
 
@@ -78,15 +79,15 @@ _None._
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 1 |
+| Operator merge-risk holds | 0 |
 | Very important | 1 |
 | Important | 1 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
+| In Progress (`loom:building`) | 2 |
 | Held, no other bucket | 1 |
-| PRs awaiting review | 2 |
-| Approved PRs awaiting merge | 1 |
-| Curated | 3 |
-| Architect / Hermit proposals | 1 |
+| PRs awaiting review | 1 |
+| Approved PRs awaiting merge | 0 |
+| Curated | 4 |
+| Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
