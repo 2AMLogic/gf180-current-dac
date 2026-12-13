@@ -13,11 +13,12 @@ only (stdlib; no klt, PDK, network or tool run), and fails unless:
 - the five-corner standalone report holds one row per declared corner with a
   constrained, complete setup and a hold result (no `1e+39` sentinel), and
   the SPEF/SDF report holds one supplemental row at the nominal corner.
-  Each worst path agrees with its engine check role and aggregate slack.
-  Both runs identify the same nominal library by digest;
-- both runs use ideal clocks. The standalone run has zero wire RC, and the
-  nominal run records complete annotation with the documented routed SPEF
-  and an SDF export;
+  Each corner has successful constraint checks and engine exit, and each
+  worst path agrees with its engine check role and aggregate slack. Both
+  runs identify the same nominal library by digest;
+- both runs use ideal clocks without uncertainty. The standalone run has
+  zero wire RC, and the nominal run records complete annotation with the
+  documented routed SPEF and an SDF export matching the retained copy;
 - both reports analysed the committed `layout/pnr/dac_digital.def` (path and
   `provenance.input.content_hash`), and the as-built netlist the functional
   request selects is the one the STA README pairs with that DEF, by content
@@ -55,10 +56,12 @@ RUNS = (
 )
 SPEF = "verification/sta/dac_digital.spef"
 NOMINAL_CORNER = "tt_025C_3v30"
+RETAINED_SDF = f"verification/functional/dac_digital.{NOMINAL_CORNER}.sdf"
 # DR-0008 defines both I/O delays relative to the decoder's clk edge.
 CLOCK_PORT = "clk"
-INPUTS = (DR, STA_README, DEF, ASBUILT_V, ASBUILT_REQUEST, SPEF) + tuple(
-    path for _, request, report in RUNS for path in (request, report)
+INPUTS = (
+    DR, STA_README, DEF, ASBUILT_V, ASBUILT_REQUEST, SPEF, RETAINED_SDF,
+    *(path for _, request, report in RUNS for path in (request, report)),
 )
 PAIRING = ((DEF, "layout/pnr/dac_digital.def"),
            (ASBUILT_V, "dac_digital.asbuilt.v"))
@@ -249,6 +252,12 @@ def _check_request(root, rel, errors):
             f"{rel}: ideal clock requires `constraints.propagated_clock` "
             "to be false or omitted"
         )
+    uncertainty = constraints.get("clock_uncertainty_ns")
+    if uncertainty is not None:
+        errors.append(
+            f"{rel}: `constraints.clock_uncertainty_ns` is {uncertainty!r}; "
+            f"the timing basis in {STA_README} requires it omitted or null"
+        )
     for key in ("wire_load_model", "wire_load_mode"):
         if constraints.get(key) is not None:
             errors.append(f"{rel}: routed DEF cannot use `constraints.{key}`")
@@ -376,28 +385,33 @@ def _result(entry, check, where, errors):
     return True
 
 
-def _check_corner(entry, corner, request, source, label, errors):
+def _check_corner(root, entry, corner, request, source, label, errors):
     where = f"{label} corner {corner!r}"
-    constrained = True
+    before = len(errors)
     if entry.get("timing_status") != "constrained":
         errors.append(
             f"{where}: `timing_status` is {entry.get('timing_status')!r}, "
             "not \"constrained\""
         )
-        constrained = False
     completeness = entry.get("constraint_completeness")
     completeness = completeness if isinstance(completeness, dict) else {}
-    counts = []
+    status = completeness.get("status")
+    if status != "complete":
+        errors.append(
+            f"{where}: `constraint_completeness.status` is {status!r}, "
+            "expected 'complete'"
+        )
     for key in ("unconstrained_endpoints", "unclocked_registers"):
         block = completeness.get(key)
-        counts.append(block.get("count") if isinstance(block, dict) else None)
-    if completeness.get("status") != "complete" or counts != [0, 0]:
-        errors.append(
-            f"{where}: `constraint_completeness` is "
-            f"{completeness.get('status')!r} with {counts[0]} unconstrained "
-            f"endpoints and {counts[1]} unclocked registers"
-        )
-        constrained = False
+        block = block if isinstance(block, dict) else {}
+        status, count = block.get("status"), block.get("count")
+        if status != "ok" or type(count) is not int or count != 0:
+            description = key.replace("_", " ")
+            errors.append(
+                f"{where}: `constraint_completeness.{key}` has status "
+                f"{status!r} and reports {count!r} {description}; "
+                "expected status 'ok' and integer count 0"
+            )
     deck = entry.get("deck")
     deck = deck if isinstance(deck, dict) else {}
     deck_name = deck.get("name")
@@ -414,9 +428,13 @@ def _check_corner(entry, corner, request, source, label, errors):
         )
         deck_hash = None
     log = entry.get("engine_log")
-    returncode = log.get("returncode") if isinstance(log, dict) else None
-    if returncode is not None and returncode != 0:
-        errors.append(f"{where}: the engine exited {returncode}")
+    log = log if isinstance(log, dict) else {}
+    outcome, returncode = log.get("outcome"), log.get("returncode")
+    if outcome != "exited" or type(returncode) is not int or returncode != 0:
+        errors.append(
+            f"{where}: `engine_log` records outcome {outcome!r} and "
+            f"returncode {returncode!r}; expected 'exited' and integer 0"
+        )
     electrical = entry.get("electrical_checks")
     parasitics = (electrical.get("parasitics_source")
                   if isinstance(electrical, dict) else None)
@@ -426,14 +444,15 @@ def _check_corner(entry, corner, request, source, label, errors):
             f"{parasitics!r}, expected {source!r} for the run's "
             "interconnect treatment"
         )
-    nets = _check_corner_artifacts(entry, source, where, errors)
-    setup = _result(entry, "setup", where, errors) and constrained
-    hold = _result(entry, "hold", where, errors) and constrained
+    nets = _check_corner_artifacts(root, entry, source, where, errors)
+    valid_corner = len(errors) == before
+    setup = _result(entry, "setup", where, errors) and valid_corner
+    hold = _result(entry, "hold", where, errors) and valid_corner
     return ("ok" if setup else "MISSING", "ok" if hold else "MISSING",
             nets, deck_hash)
 
 
-def _check_corner_artifacts(entry, source, where, errors):
+def _check_corner_artifacts(root, entry, source, where, errors):
     annotation = entry.get("spef_annotation")
     sdf = entry.get("sdf")
     if source == "none":
@@ -451,13 +470,36 @@ def _check_corner_artifacts(entry, source, where, errors):
             f"{where}: SPEF annotation is incomplete: {annotated!r} of "
             f"{total!r} design nets annotated"
         )
+    _check_sdf_export(root, sdf, where, errors)
+    return f" {annotated}/{total} nets" if type(annotated) is int else ""
+
+
+def _check_sdf_export(root, sdf, where, errors):
     sdf = sdf if isinstance(sdf, dict) else {}
     path, digest = sdf.get("path"), sdf.get("content_hash")
     if (not isinstance(path, str) or not path.endswith(".sdf")
             or not isinstance(digest, str)
             or SHA256_RE.fullmatch(digest) is None):
         errors.append(f"{where}: SDF export must record its path and SHA-256")
-    return f" {annotated}/{total} nets" if type(annotated) is int else ""
+        return
+    functional = _load(root, ASBUILT_REQUEST, errors)
+    if functional is None:
+        return
+    options = functional.get("options")
+    selected = options.get("sdf") if isinstance(options, dict) else None
+    filename = selected.get("file") if isinstance(selected, dict) else None
+    if _resolve(ASBUILT_REQUEST, filename) != RETAINED_SDF:
+        errors.append(
+            f"{ASBUILT_REQUEST}: `options.sdf.file` is {filename!r}; "
+            f"expected the retained SDF export at {RETAINED_SDF}"
+        )
+        return
+    retained = _sha256(root, RETAINED_SDF, errors)
+    if retained is not None and digest != f"sha256:{retained}":
+        errors.append(
+            f"{where}: `sdf.content_hash` is {digest}; the retained "
+            f"{RETAINED_SDF} hashes to sha256:{retained}"
+        )
 
 
 def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
@@ -530,6 +572,16 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
     if mode != "ideal":
         errors.append(f"{label}: expected `clock_mode` 'ideal', found {mode!r}")
     clock_basis = "ideal clock" if mode == "ideal" else "invalid clock mode"
+    uncertainty = report.get("clock_uncertainty")
+    if (not isinstance(uncertainty, dict)
+            or uncertainty.get("applied") is not False
+            or uncertainty.get("setup_ns") is not None
+            or uncertainty.get("hold_ns") is not None):
+        errors.append(
+            f"{label}: expected `clock_uncertainty.applied` false without "
+            f"setup or hold uncertainty under {STA_README}; found {uncertainty!r}"
+        )
+        clock_basis = "invalid clock uncertainty"
     if clocks is None:
         clock_text = (
             f"{request['clock_port']} {request['clock_period_ns']} ns "
@@ -623,19 +675,15 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
                        interconnect=treatment)
         else:
             setup, hold, nets, deck_hash = _check_corner(
-                entry, corner, request, source, label, errors)
+                root, entry, corner, request, source, label, errors)
             if corner == NOMINAL_CORNER:
                 nominal_deck_hash = deck_hash
             row.update(setup=setup, hold=hold, interconnect=treatment + nets)
         rows.append(row)
 
-    uncertainty = report.get("clock_uncertainty")
     return {"request": request, "rel": report_rel,
             "engine": (report.get("engine"), report.get("engine_version")),
-            "nominal_deck_hash": nominal_deck_hash,
-            "clock": (report.get("clock_mode"),
-                      uncertainty.get("applied") if isinstance(
-                          uncertainty, dict) else None)}
+            "nominal_deck_hash": nominal_deck_hash}
 
 
 def _print_table(rows):
@@ -707,13 +755,6 @@ def check_sta_coverage(errors, root=None):
                 f"{RUNS[1][2]}: engine is {runs[1]['engine'][0]!r} "
                 f"{runs[1]['engine'][1]!r}; the standalone report has "
                 f"{runs[0]['engine'][0]!r} {runs[0]['engine'][1]!r}"
-            )
-        if runs[0]["clock"] != runs[1]["clock"]:
-            errors.append(
-                f"{RUNS[1][2]}: clock is {runs[1]['clock'][0]!r} with "
-                f"clock_uncertainty.applied {runs[1]['clock'][1]!r}; the "
-                f"standalone report has {runs[0]['clock'][0]!r} with "
-                f"{runs[0]['clock'][1]!r}"
             )
         standalone_deck = runs[0]["nominal_deck_hash"]
         supplemental_deck = runs[1]["nominal_deck_hash"]

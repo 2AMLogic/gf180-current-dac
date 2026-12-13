@@ -3,7 +3,7 @@
 
 The fixtures are scratch copies of the committed inputs (the DR-0008
 record, both STA requests and reports, the STA README, the routed DEF, the
-as-built netlist and the functional request that selects it), copied into a
+as-built netlist, the SPEF and SDF, and the functional request), copied into a
 tmp root and mutated per case. They cover the four things the check exists
 to catch: a missing required result (a hold result removed from one corner;
 the nominal SPEF/SDF row must not fill a standalone gap), a duplicate row,
@@ -50,6 +50,7 @@ REQUEST = "verification/sta/request.json"
 SDF_REQUEST = "verification/sta/sdf.request.json"
 REPORT = "verification/sta/dac_digital.report.json"
 SDF_REPORT = "verification/sta/dac_digital.sdf.report.json"
+RETAINED_SDF = "verification/functional/dac_digital.tt_025C_3v30.sdf"
 CORNERS = [
     "tt_025C_3v30",
     "ss_n40C_3v00",
@@ -324,6 +325,46 @@ class InconsistentAssumptions(ScratchTree):
         row = next(r for r in rows if r["corner"] == "ss_n40C_3v00")
         self.assertEqual((row["setup"], row["hold"]), ("MISSING", "MISSING"))
 
+    def test_failed_constraint_check_cannot_earn_coverage(self):
+        for report, run, corner in (
+            (REPORT, "standalone", "ss_125C_3v00"),
+            (SDF_REPORT, "spef/sdf", "tt_025C_3v30"),
+        ):
+            for check in ("unconstrained_endpoints", "unclocked_registers"):
+                with self.subTest(report=report, check=check):
+                    edit_json(self.tmp, report, lambda doc: corner_of(
+                        doc, corner)["constraint_completeness"][check].update(
+                            status="error"))
+                    errors, rows, out = run_check(self.tmp)
+                    shutil.copyfile(ROOT / report, self.tmp / report)
+                    self.assertTrue(any(
+                        report in e and corner in e and check in e
+                        and "'error'" in e for e in errors), errors)
+                    row = next(r for r in rows
+                               if r["run"] == run and r["corner"] == corner)
+                    self.assertEqual((row["setup"], row["hold"]),
+                                     ("MISSING", "MISSING"))
+                    self.assertNotIn(f"ok     {run} run:", out)
+
+    def test_unsuccessful_engine_log_cannot_earn_coverage(self):
+        corner = "ss_125C_3v00"
+        for outcome, returncode in (
+            ("timeout", None), ("timeout", 0), ("exited", 1), ("exited", False),
+        ):
+            with self.subTest(outcome=outcome, returncode=returncode):
+                edit_json(self.tmp, REPORT, lambda doc: corner_of(
+                    doc, corner)["engine_log"].update(
+                        outcome=outcome, returncode=returncode))
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(
+                    REPORT in e and corner in e and "engine_log" in e
+                    for e in errors), errors)
+                row = next(r for r in rows if r["corner"] == corner)
+                self.assertEqual((row["setup"], row["hold"]),
+                                 ("MISSING", "MISSING"))
+                self.assertNotIn("ok     standalone run:", out)
+                self.assertIn("ok     spef/sdf run: 1/1 corners", out)
+
     def test_request_budget_must_match_dr0008(self):
         def retime(doc):
             doc["constraints"]["clock_period_ns"] = 8.0
@@ -408,6 +449,30 @@ class InconsistentAssumptions(ScratchTree):
         self.assertNotIn("ok     standalone run:", out)
         self.assertNotIn("ok     spef/sdf run:", out)
 
+    def test_reports_cannot_agree_on_applied_clock_uncertainty(self):
+        for report in (REPORT, SDF_REPORT):
+            edit_json(self.tmp, report, lambda doc: doc.update(
+                clock_uncertainty={"applied": True}))
+        errors, _, out = run_check(self.tmp)
+        for report in (REPORT, SDF_REPORT):
+            self.assertTrue(any(report in e and "clock_uncertainty.applied" in e
+                                for e in errors), errors)
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_requests_cannot_add_clock_uncertainty(self):
+        for request, uncertainty in (
+            (REQUEST, 0.1), (SDF_REQUEST, {"hold_ns": 0.2}),
+        ):
+            edit_json(self.tmp, request, lambda doc: doc["constraints"].update(
+                clock_uncertainty_ns=uncertainty))
+        errors, _, out = run_check(self.tmp)
+        for request in (REQUEST, SDF_REQUEST):
+            self.assertTrue(any(request in e and "constraints.clock_uncertainty_ns"
+                                in e for e in errors), errors)
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
     def test_run_level_finding_suppresses_the_run_ok_line(self):
         def retime(doc):
             doc["clock_targets"] = {"clocks": [
@@ -488,6 +553,37 @@ class InconsistentAssumptions(ScratchTree):
         for rel in (SDF_REQUEST, SDF_REPORT):
             self.assertTrue(any(rel in e and "SDF export" in e
                                 for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_report_sdf_digest_must_match_retained_export(self):
+        def use_def_digest(doc):
+            doc["corners"][0]["sdf"]["content_hash"] = (
+                doc["provenance"]["input"]["content_hash"])
+
+        edit_json(self.tmp, SDF_REPORT, use_def_digest)
+        errors, rows, out = run_check(self.tmp)
+        self.assertTrue(any(SDF_REPORT in e and CORNERS[0] in e
+                            and "sdf.content_hash" in e and RETAINED_SDF in e
+                            for e in errors), errors)
+        row = next(r for r in rows if r["run"] == "spef/sdf")
+        self.assertEqual((row["setup"], row["hold"]), ("MISSING", "MISSING"))
+        self.assertIn("ok     standalone run: 5/5 corners", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_substituted_retained_sdf_fails(self):
+        (self.tmp / RETAINED_SDF).write_text("(DELAYFILE)\n")
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(RETAINED_SDF in e and "sdf.content_hash" in e
+                            for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_functional_request_must_select_retained_sdf(self):
+        edit_json(self.tmp, ASBUILT_REQUEST, lambda doc: doc["options"]["sdf"]
+                  .update(file="another.sdf"))
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(ASBUILT_REQUEST in e and "options.sdf.file" in e
+                            and RETAINED_SDF in e for e in errors), errors)
+        self.assertIn("ok     standalone run: 5/5 corners", out)
         self.assertNotIn("ok     spef/sdf run:", out)
 
     def test_spef_annotation_must_cover_design_nets(self):
