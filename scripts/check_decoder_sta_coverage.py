@@ -8,8 +8,8 @@ only (stdlib; no klt, PDK, network or tool run), and fails unless:
 
 - `verification/sta/request.json` declares exactly the 3.3 V-family corner
   table of DR-0008, and both STA requests carry DR-0008's clock port, period
-  and I/O delays (the reports omit the I/O delays, so the request is their
-  source);
+  and effective I/O delays (the reports omit the I/O delays, so the request
+  is their source). Neither run excludes decoder data inputs from timing;
 - the five-corner standalone report holds one row per declared corner with a
   constrained, complete setup and a hold result (no `1e+39` sentinel), and
   the SPEF/SDF report holds one supplemental row at the nominal corner.
@@ -57,8 +57,13 @@ RUNS = (
 SPEF = "verification/sta/dac_digital.spef"
 NOMINAL_CORNER = "tt_025C_3v30"
 RETAINED_SDF = f"verification/functional/dac_digital.{NOMINAL_CORNER}.sdf"
-# DR-0008 defines both I/O delays relative to the decoder's clk edge.
+# DR-0008 defines the decoder boundary and times it relative to clk.
 CLOCK_PORT = "clk"
+DELAY_PORTS = {
+    "input": {f"din[{i}]" for i in range(10)},
+    "output": {f"{bus}[{i}]" for bus, width in (("t_q", 63), ("b_q", 4))
+               for i in range(width)},
+}
 INPUTS = (
     DR, STA_README, DEF, ASBUILT_V, ASBUILT_REQUEST, SPEF, RETAINED_SDF,
     *(path for _, request, report in RUNS for path in (request, report)),
@@ -204,7 +209,49 @@ def _check_dr(root, errors):
             "status": status.group(1) if status else "unknown"}
 
 
-def _check_request(root, rel, errors):
+def _check_port_delays(constraints, budget, rel, errors):
+    bounds = ("min_ns", "max_ns")
+    for side, ports in DELAY_PORTS.items():
+        key = f"{side}_delays"
+        overrides = constraints.get(key)
+        if overrides is None:
+            continue
+        field = f"constraints.{key}"
+        if not isinstance(overrides, dict):
+            errors.append(f"{rel}: `{field}` must map port names to delay bounds")
+            continue
+        expected = budget.get(f"{side}_delay_ns")
+        for port, delays in overrides.items():
+            where = f"{field}[{port!r}]"
+            if port not in ports:
+                errors.append(f"{rel}: `{where}` must name a DR-0008 {side} port")
+            if not isinstance(delays, dict) or delays.keys() - bounds:
+                errors.append(
+                    f"{rel}: `{where}` must contain only `min_ns` and `max_ns` bounds"
+                )
+                continue
+            # KLT excludes mapped ports from the scalar delay. An omitted
+            # bound on a mapped port is unconstrained.
+            for bound in bounds:
+                value = delays.get(bound)
+                if expected is not None and not _same(value, expected):
+                    actual = f"{value!r} ns" if bound in delays else "unconstrained"
+                    errors.append(
+                        f"{rel}: `{where}.{bound}` is {actual}; "
+                        f"DR-0008 requires {expected} ns"
+                    )
+
+
+def _check_false_paths(exclusions, rel, field, errors):
+    # The only non-clock inputs in dac_digital are the DR-0008 data ports.
+    if exclusions is not None and exclusions != []:
+        errors.append(
+            f"{rel}: `{field}` is {exclusions!r}; "
+            "DR-0008 requires timing all decoder data inputs"
+        )
+
+
+def _check_request(root, rel, budget, errors):
     doc = _load(root, rel, errors)
     if doc is None:
         return None
@@ -233,6 +280,15 @@ def _check_request(root, rel, errors):
             errors.append(
                 f"{rel}: `constraints.{key}` is missing or malformed"
             )
+    _check_false_paths(constraints.get("false_path_from"), rel,
+                       "constraints.false_path_from", errors)
+    before = len(errors)
+    _check_port_delays(constraints, budget, rel, errors)
+    if len(errors) == before:
+        request["io_text"] = (f"{request['input_delay_ns']}/"
+                              f"{request['output_delay_ns']} ns")
+    else:
+        request["io_text"] = "invalid I/O delay overrides"
     corners = request["corners"]
     if (not isinstance(corners, list) or not corners
             or not all(isinstance(c, str) and c for c in corners)):
@@ -348,21 +404,29 @@ def _result(entry, check, where, errors):
             f"{where}: no {check} result: `{slack_key}` is {slack!r}{detail}"
         )
         return False
-    valid = (isinstance(path, dict) and path.get("status") == "ok"
-             and path.get("check_type") == check
-             and isinstance(path.get("startpoint"), str)
-             and isinstance(path.get("endpoint"), str))
-    if not valid:
+    check_type = path.get("check_type") if isinstance(path, dict) else None
+    if (check_type not in (check, f"output_{check}")
+            or path.get("status") != "ok"):
         errors.append(
             f"{where}: `{path_key}` is missing or not a {check} "
             f"path: {path!r}"
         )
         return False
+    unnamed = [key for key in ("startpoint", "endpoint")
+               if not isinstance(path.get(key), str) or not path[key].strip()]
+    if unnamed:
+        for key in unnamed:
+            errors.append(
+                f"{where}: `{path_key}.{key}` must name a timing point, "
+                f"found {path.get(key)!r}"
+            )
+        return False
     role = path.get("engine_check_role")
-    if role != check:
+    expected_role = check_type.replace("_", " ")
+    if role != expected_role:
         errors.append(
             f"{where}: `{path_key}.engine_check_role` is {role!r}, "
-            f"expected {check!r}"
+            f"expected {expected_role!r}"
         )
         return False
     path_slack = path.get("slack_ns")
@@ -510,7 +574,7 @@ def _check_sdf_export(root, sdf, where, errors):
 
 def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
                errors, rows):
-    request = _check_request(root, request_rel, errors)
+    request = _check_request(root, request_rel, budget, errors)
     report = _load(root, report_rel, errors)
     if request is None or report is None or request["corners"] is None:
         return None
@@ -542,6 +606,8 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             )
 
     label = f"{report_rel}: {name} run"
+    _check_false_paths(report.get("false_path_from"), label,
+                       "false_path_from", errors)
     def_path = report.get("def_path")
     def_path = def_path.get("path") if isinstance(def_path, dict) else None
     if request["def"] != DEF or def_path != DEF:
@@ -611,8 +677,6 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
                     f"{request['clock_period_ns']!r} ns"
                 )
             clock_text = f"{port} {period} ns, {clock_basis}"
-    io = [request["input_delay_ns"], request["output_delay_ns"]]
-    io_text = "/".join(str(v) for v in io) + " ns"
 
     spef_path = report.get("spef_path")
     for key in ("wire_load_model", "wire_load_mode"):
@@ -655,8 +719,14 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
         errors.append(f"{label}: `corners` is not a list")
         entries = []
     by_corner = {}
-    for entry in entries:
+    for index, entry in enumerate(entries):
         corner = entry.get("corner") if isinstance(entry, dict) else None
+        if not isinstance(corner, str) or not corner.strip():
+            errors.append(
+                f"{label}: `corners[{index}].corner` must be a nonblank string, "
+                f"found {corner!r}"
+            )
+            continue
         by_corner.setdefault(corner, []).append(entry)
     for corner, found in by_corner.items():
         if len(found) > 1:
@@ -672,7 +742,7 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
     deck_hashes = {}
     for corner in corners:
         row = {"run": name, "corner": corner, "voltage": voltage(corner),
-               "clock": clock_text, "io in/out": io_text}
+               "clock": clock_text, "io in/out": request["io_text"]}
         entry = by_corner.get(corner, [None])[0]
         if entry is None:
             errors.append(

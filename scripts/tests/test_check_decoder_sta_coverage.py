@@ -245,9 +245,43 @@ class MissingResults(ScratchTree):
 
 
 class InconsistentAssumptions(ScratchTree):
+    def test_registered_output_paths_earn_setup_and_hold_coverage(self):
+        def use_output_paths(doc):
+            row = corner_of(doc, CORNERS[0])
+            for check in ("setup", "hold"):
+                row[f"worst_{check}_path"].update(
+                    check_type=f"output_{check}",
+                    engine_check_role=f"output {check}",
+                    startpoint="_00_/CLK", endpoint="t_q[0]",
+                )
+
+        for report in (REPORT, SDF_REPORT):
+            edit_json(self.tmp, report, use_output_paths)
+        errors, _, out = run_check(self.tmp)
+        self.assertEqual(errors, [])
+        self.assertIn("ok     standalone run: 5/5 corners", out)
+        self.assertIn("ok     spef/sdf run: 1/1 corners", out)
+
+    def test_worst_paths_require_named_endpoints(self):
+        for field, blank in (("startpoint", ""), ("endpoint", "  ")):
+            with self.subTest(field=field):
+                shutil.copyfile(ROOT / SDF_REPORT, self.tmp / SDF_REPORT)
+
+                def clear_point(doc):
+                    path = corner_of(doc, CORNERS[0])["worst_hold_path"]
+                    path[field] = blank
+
+                edit_json(self.tmp, SDF_REPORT, clear_point)
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(SDF_REPORT in e and CORNERS[0] in e
+                                    and f"worst_hold_path.{field}" in e
+                                    for e in errors), errors)
+                self.assertEqual(rows[-1]["hold"], "MISSING")
+                self.assertNotIn("ok     spef/sdf run:", out)
+
     def test_worst_path_engine_role_must_match_its_check(self):
         for report, run in ((REPORT, "standalone"), (SDF_REPORT, "spef/sdf")):
-            for check, wrong_role in (("setup", "hold"), ("hold", "setup")):
+            for check, wrong_role in (("setup", "hold"), ("hold", "output hold")):
                 with self.subTest(report=report, check=check):
                     shutil.copyfile(ROOT / report, self.tmp / report)
                     path_key = f"worst_{check}_path"
@@ -376,6 +410,81 @@ class InconsistentAssumptions(ScratchTree):
             in e for e in errors), errors)
         self.assertTrue(any(
             "the standalone request has 10.0" in e for e in errors), errors)
+
+    def test_per_port_delay_bounds_must_match_dr0008(self):
+        cases = (
+            ("input_delays", "din[9]", {"max_ns": 7.0}, ("min_ns", "max_ns")),
+            ("input_delays", "din[0]", {"min_ns": 3.0}, ("max_ns",)),
+            ("output_delays", "t_q[0]", {"min_ns": 2.0, "max_ns": 3.0},
+             ("min_ns",)),
+            ("output_delays", "b_q[3]", {"min_ns": 3.0, "max_ns": True},
+             ("max_ns",)),
+        )
+        for request, run in ((REQUEST, "standalone"), (SDF_REQUEST, "spef/sdf")):
+            for field, port, bounds, mismatches in cases:
+                with self.subTest(request=request, port=port):
+                    shutil.copyfile(ROOT / request, self.tmp / request)
+                    edit_json(self.tmp, request, lambda d: (
+                        d["constraints"].update({field: {port: bounds}})
+                    ))
+                    errors, _, out = run_check(self.tmp)
+                    for bound in mismatches:
+                        self.assertTrue(any(request in e and field in e
+                                            and port in e and bound in e
+                                            and "DR-0008" in e
+                                            for e in errors), errors)
+                    self.assertNotIn(f"ok     {run} run:", out)
+                    self.assertIn("invalid I/O delay overrides", out)
+            shutil.copyfile(ROOT / request, self.tmp / request)
+
+    def test_equivalent_delay_maps_and_empty_exclusions_preserve_coverage(self):
+        for request in (REQUEST, SDF_REQUEST):
+            edit_json(self.tmp, request, lambda d: d["constraints"].update(
+                input_delays={"din[9]": {"min_ns": 3.0, "max_ns": 3.0}},
+                output_delays={"t_q[0]": {"min_ns": 3.0, "max_ns": 3.0}},
+                false_path_from=[],
+            ))
+        for report in (REPORT, SDF_REPORT):
+            edit_json(self.tmp, report, lambda d: d.update(false_path_from=[]))
+        errors, _, out = run_check(self.tmp)
+        self.assertEqual(errors, [])
+        self.assertIn("ok     standalone run: 5/5 corners", out)
+        self.assertIn("ok     spef/sdf run: 1/1 corners", out)
+
+    def test_request_or_report_cannot_exclude_decoder_inputs(self):
+        cases = (
+            (REQUEST, "standalone", True),
+            (REPORT, "standalone", False),
+            (SDF_REQUEST, "spef/sdf", True),
+            (SDF_REPORT, "spef/sdf", False),
+        )
+        for rel, run, is_request in cases:
+            with self.subTest(rel=rel):
+                edit_json(self.tmp, rel, lambda d: (
+                    d["constraints"] if is_request else d
+                ).update(false_path_from=["din[9]"]))
+                errors, _, out = run_check(self.tmp)
+                self.assertTrue(any(rel in e and "false_path_from" in e
+                                    and "din[9]" in e for e in errors), errors)
+                self.assertNotIn(f"ok     {run} run:", out)
+                shutil.copyfile(ROOT / rel, self.tmp / rel)
+
+    def test_malformed_corner_name_is_reported_as_missing_coverage(self):
+        for report, run in ((REPORT, "standalone"), (SDF_REPORT, "spef/sdf")):
+            with self.subTest(report=report):
+                edit_json(self.tmp, report, lambda d: (
+                    corner_of(d, CORNERS[0]).update(corner=[CORNERS[0]])
+                ))
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(report in e and "nonblank string" in e
+                                    for e in errors), errors)
+                self.assertTrue(any(report in e and CORNERS[0] in e
+                                    and "missing" in e for e in errors), errors)
+                row = next(r for r in rows
+                           if r["run"] == run and r["corner"] == CORNERS[0])
+                self.assertEqual((row["setup"], row["hold"]), ("MISSING", "MISSING"))
+                self.assertNotIn(f"ok     {run} run:", out)
+                shutil.copyfile(ROOT / report, self.tmp / report)
 
     def test_report_clock_must_match_its_request(self):
         def retime(doc):

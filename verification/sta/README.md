@@ -208,8 +208,9 @@ What each row rests on:
   and register checks must have status `ok` and count zero, and the engine
   log must record `exited` with return code zero. The worst setup and hold
   slacks and the corresponding path slacks must be finite and below the
-  unconstrained sentinel in magnitude. Each path's `engine_check_role` must
-  match its setup or hold check. The path must report
+  unconstrained sentinel in magnitude. Each path must name its startpoint
+  and endpoint and pair its setup or hold check type with the corresponding
+  engine role, including output-port checks. The path must report
   `consistent_with_aggregate: true` and agree with its aggregate within the
   STA tool's 1e-4 ns tolerance. A missing or duplicated corner row fails.
 - **Voltage.** Read from the corner name and tied to the library by
@@ -222,8 +223,10 @@ What each row rests on:
   the I/O delays and, when the report omits the clock target, the
   clock port and period marked `(request)` in the table. Both requests must
   use the `clk` port named by DR-0008, and a reported clock target must match
-  its request. The runs share DR-0008's constraints, DEF, toplevel, cell
-  library and engine.
+  its request. A per-port delay override replaces both scalar bounds for
+  that port. Both explicit bounds must match the DR-0008 budget.
+  Requests and reports must time paths from every decoder data input.
+  The runs share DR-0008's constraints, DEF, toplevel, cell library and engine.
 - **Interconnect and SDF.** The standalone run must show zero wire RC,
   with no SPEF input, wire-load model or SDF export and a
   `parasitics_source` of `none`. The SPEF/SDF run must annotate every design
