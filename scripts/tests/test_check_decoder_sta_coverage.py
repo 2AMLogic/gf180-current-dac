@@ -1554,6 +1554,75 @@ class RenderedEvidence(ScratchTree):
                          ("tt_025C_3v30", "MISSING", "MISSING"))
 
 
+class ReadmeDigests(ScratchTree):
+    def test_history_cannot_bind_a_substituted_netlist(self):
+        (self.tmp / ASBUILT_V).write_text(SUBSTITUTED_NETLIST)
+        digest = hashlib.sha256(SUBSTITUTED_NETLIST.encode()).hexdigest()
+        declaration = f"`dac_digital.asbuilt.v` (sha256 `{digest}`)"
+        path = self.tmp / STA_README
+        original = path.read_text()
+        for history in (f"## Previous route\n\n{declaration}\n\n## Geometry",
+                        f"## Geometry\n\n<!--\n{declaration}\n-->",
+                        f"## Geometry\n\n```markdown\n{declaration}\n```"):
+            with self.subTest(history=history):
+                path.write_text(original.replace("## Geometry", history))
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(ASBUILT_V in e and digest in e and ASBUILT_HEX in e
+                                    for e in errors), errors)
+                self.assertEqual([(r["setup"], r["hold"]) for r in rows],
+                                 [("UNBOUND", "UNBOUND")] * 6)
+                self.assertNotIn("corners with setup and hold coverage", out)
+
+    def test_history_cannot_bind_a_substituted_spef(self):
+        spef = self.tmp / cov.SPEF
+        original = spef.read_bytes()
+        changed = original.replace(b"502.928900", b"503.928900", 1)
+        self.assertNotEqual(original, changed)
+        spef.write_bytes(changed)
+        digest = hashlib.sha256(changed).hexdigest()
+        declaration = f"[`dac_digital.spef`](dac_digital.spef), sha256 `{digest}`"
+        path = self.tmp / STA_README
+        path.write_text(f"<!-- {declaration} -->\n" + path.read_text())
+        errors, rows, out = run_check(self.tmp)
+        expected = hashlib.sha256(original).hexdigest()
+        self.assertTrue(any(cov.SPEF in e and digest in e and expected in e for e in errors),
+                        errors)
+        self.assertEqual([(r["setup"], r["hold"]) for r in rows],
+                         [("ok", "ok")] * 5 + [("MISSING", "MISSING")])
+        self.assertIn("ok     standalone run: 5/5", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_each_artifact_requires_one_section_and_one_digest(self):
+        path = self.tmp / STA_README
+        original = path.read_text()
+        for artifact, section, prefix in (
+                (DEF, "Geometry", f"`{DEF}` (sha256"),
+                (ASBUILT_V, "Geometry", "`dac_digital.asbuilt.v` (sha256"),
+                (cov.SPEF, "Post-route SDF export",
+                 "[`dac_digital.spef`](dac_digital.spef), sha256")):
+            heading = next(line for line in original.splitlines()
+                           if line.startswith("## " + section))
+            digest = hashlib.sha256((self.tmp / artifact).read_bytes()).hexdigest()
+            declaration = f"{prefix}\n`{digest}`"
+            self.assertIn(declaration, original)
+            for fault, changed in (
+                    ("missing section", original.replace(heading, "## Previous route")),
+                    ("duplicate section", original + f"\n{section}\n--------------\n"),
+                    ("missing digest", original.replace(declaration, "")
+                     + f"\n## Previous route\n\n{declaration}\n"),
+                    ("previous route", original.replace(declaration,
+                     f"\n\nPrevious route\n--------------\n\n{declaration}")),
+                    ("duplicate digest", original.replace(
+                        declaration, f"{declaration} and {prefix} `{'0' * 64}`"))):
+                with self.subTest(artifact=artifact, fault=fault):
+                    path.write_text(changed)
+                    errors, rows, _ = run_check(self.tmp)
+                    self.assertTrue(any(STA_README in e and section in e for e in errors), errors)
+                    expected = ([("ok", "ok")] * 5 + [("MISSING", "MISSING")]
+                                if artifact == cov.SPEF else [("UNBOUND", "UNBOUND")] * 6)
+                    self.assertEqual([(r["setup"], r["hold"]) for r in rows], expected)
+
+
 class ImplementationIdentity(ScratchTree):
     def test_corner_selectors_are_mutually_exclusive(self):
         for rel, scalar in ((REQUEST, CORNERS[0]), (SDF_REQUEST, CORNERS[2])):

@@ -285,8 +285,11 @@ What each row rests on:
   the `layout` input role and the DEF's SHA-256. The as-built netlist that
   [`dac_digital.asbuilt.request.json`](../functional/dac_digital.asbuilt.request.json)
   selects must be the one the [geometry section](#geometry) pairs with that
-  DEF, compared by content hash. A failed pairing or netlist selection check
-  suppresses both run success summaries.
+  DEF, compared by content hash. The checker requires one visible digest per
+  artifact in the section that documents it. Both runs lose coverage if the
+  Geometry pairing is missing or ambiguous, or if netlist selection fails.
+  A missing or ambiguous SPEF declaration in Post-route SDF export withholds
+  supplemental coverage only.
 
 The check bites, as its regression tests show on scratch copies: removing one
 corner's hold result fails naming that corner, and substituting the as-built

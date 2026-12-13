@@ -89,6 +89,8 @@ COLUMNS = ("run", "corner", "voltage", "setup", "hold", "clock", "io in/out",
            "interconnect")
 CORNER_RE = re.compile(r"^[a-z]{2}_n?\d+C_(\d)v(\d{2})$")
 SHA256_RE = re.compile(r"sha256:[0-9a-f]{64}")
+# A Markdown declaration can wrap within a paragraph.
+INLINE_SPACE = r"[ \t]*(?:\n[ \t]*)?"
 BUDGET_ROWS = (
     ("clock_period_ns", "clock period"),
     ("input_delay_ns", "input arrival window"),
@@ -184,14 +186,18 @@ def voltage(corner):
     return f"{int(volts)}.{cents} V"
 
 
-def _active_dr_lines(text):
-    """Omit HTML comments and fenced examples, retaining line boundaries."""
+def _active_markdown_lines(text):
+    """Keep top-level prose and tables, omitting comments and examples."""
     fence = ""
     in_comment = False
     for line in text.splitlines():
         if fence:
             if re.fullmatch(rf" {{0,3}}{fence[0]}{{{len(fence)},}}[ \t]*", line):
                 fence = ""
+            yield ""
+            continue
+        if not in_comment and (line.expandtabs().startswith("    ")
+                               or line.lstrip().startswith(">")):
             yield ""
             continue
         opener = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
@@ -241,9 +247,46 @@ def _table(section, header, errors):
     return None
 
 
-def _documented(text, label):
-    m = re.search(rf"`{re.escape(label)}` \(sha256\s+`([0-9a-f]{{64}})`", text)
-    return m.group(1) if m else None
+def _section(text, title, rel, errors, *, suffix="", boundary_depth=2):
+    """Find one level-two heading and its text in visible Markdown."""
+    heading = re.escape(title)
+    if suffix:
+        heading += rf"(?:{re.escape(suffix)})?"
+    sections = re.split(rf"^ {{0,3}}##[ \t]+{heading}(?:[ \t]+#+)?[ \t]*$",
+                        text, flags=re.M)
+    if len(sections) != 2:
+        errors.append(f"{rel}: expected one `## {title}` section, found {len(sections) - 1}")
+        return None
+    return re.split(rf"^ {{0,3}}#{{1,{boundary_depth}}}(?:[ \t]|$)", sections[1],
+                    maxsplit=1, flags=re.M)[0]
+
+
+def _readme_section(root, title, errors, *, suffix=""):
+    text = _read(root, STA_README, errors)
+    if text is None:
+        return None
+    visible = "\n".join(_active_markdown_lines(text))
+    # Underlined Markdown headings also start a new section.
+    visible = re.sub(
+        r"^ {0,3}([^#\s][^\n]*)\n {0,3}(=+|-+)[ \t]*$",
+        lambda m: ("# " if m[2][0] == "=" else "## ") + m[1], visible, flags=re.M,
+    )
+    return _section(visible, title, STA_README, errors, suffix=suffix, boundary_depth=6)
+
+
+def _documented_digest(section, title, label, declaration, errors):
+    if section is None:
+        return None
+    matches = list(re.finditer(declaration, section))
+    where = f"{STA_README}: `{label}` in the {title} section"
+    if len(matches) != 1:
+        errors.append(f"{where}: expected one sha256 declaration, found {len(matches)}")
+        return None
+    value = re.match(INLINE_SPACE + r"`([0-9a-f]{64})`", section[matches[0].end():])
+    if value is None:
+        errors.append(f"{where}: missing or invalid sha256 digest")
+        return None
+    return value[1]
 
 
 def _sha256(root, rel, errors):
@@ -258,14 +301,10 @@ def _check_dr(root, errors):
     text = _read(root, DR, errors)
     if text is None:
         return None
-    text = "\n".join(_active_dr_lines(text))
-    sections = re.split(r"^ {0,3}##[ \t]+Decision(?:[ \t]+#+)?[ \t]*$",
-                        text, flags=re.M)
-    if len(sections) != 2:
-        errors.append(f"{DR}: expected one `## Decision` section, found {len(sections) - 1}")
+    text = "\n".join(_active_markdown_lines(text))
+    decision = _section(text, "Decision", DR, errors)
+    if decision is None:
         return None
-    decision = re.split(r"^ {0,3}#{1,2}(?:[ \t]|$)", sections[1],
-                        maxsplit=1, flags=re.M)[0]
     rows = _table(decision, ["corner"], errors)
     fields = _table(decision, ["Field", "Value"], errors)
     if rows is None or fields is None:
@@ -545,18 +584,14 @@ def _check_request(root, run, rel, budget, errors):
 def _check_pairing(root, errors):
     """The committed DEF and as-built netlist are the README's documented
     pair. Returns their sha256 hex digests (None where unreadable)."""
-    text = _read(root, STA_README, errors)
+    section = _readme_section(root, "Geometry", errors)
     hashes = {}
     for path, label in PAIRING:
         got = _sha256(root, path, errors)
         hashes[path] = got
-        want = _documented(text, label) if text is not None else None
-        if want is None:
-            errors.append(
-                f"{STA_README}: no documented sha256 for `{label}`; cannot "
-                "check the DEF/as-built Verilog pairing"
-            )
-        elif got is not None and got != want:
+        declaration = rf"`{re.escape(label)}`{INLINE_SPACE}\(sha256\b"
+        want = _documented_digest(section, "Geometry", label, declaration, errors)
+        if want is not None and got is not None and got != want:
             errors.append(
                 f"{path}: committed sha256:{got} is not the `{label}` digest "
                 f"documented in {STA_README} (sha256:{want})"
@@ -672,20 +707,16 @@ def _spef_counts(root, selected, design_nets, errors):
         errors.append(f"{selected}: unreadable: {exc}")
         return None
     digest = hashlib.sha256(data).hexdigest()
-    text = _read(root, STA_README, errors)
-    if text is None:
-        return
+    title = "Post-route SDF export"
+    section = _readme_section(root, title, errors,
+                              suffix=" ([`sdf.request.json`](sdf.request.json))")
     filename = re.escape(posixpath.basename(SPEF))
-    documented = re.search(
-        rf"\[`{filename}`\]\({filename}\),\s+sha256\s+`([0-9a-f]{{64}})`",
-        text,
-    )
-    if documented is None:
-        errors.append(f"{STA_README}: no documented sha256 for `{SPEF}`")
-    elif digest != documented.group(1):
+    declaration = rf"\[`{filename}`\]\({filename}\),{INLINE_SPACE}sha256\b"
+    documented = _documented_digest(section, title, SPEF, declaration, errors)
+    if documented is not None and digest != documented:
         errors.append(
             f"{selected}: SHA-256 {digest} differs from the routed SPEF digest "
-            f"in {STA_README} ({documented.group(1)})"
+            f"in {STA_README} ({documented})"
         )
     spef = data.decode("utf-8", errors="replace")
     name_map = re.search(r"^[ \t]*\*NAME_MAP[ \t]*\r?\n(.*?)(?=^[ \t]*\*[A-Za-z]|\Z)",
