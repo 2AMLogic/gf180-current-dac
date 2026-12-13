@@ -2,7 +2,7 @@
 """Unit and regression tests for scripts/check_decoder_sta_coverage.py.
 
 The fixtures are scratch copies of the committed inputs (the DR-0008
-record, both STA requests and reports, the STA README, the routed DEF, the
+record, the STA and P&R requests and reports, the STA README, the routed DEF, the
 as-built netlist, the SPEF and SDF, and the functional request), copied into a
 tmp root and mutated per case. They cover the four things the check exists
 to catch: a missing required result (a hold result removed from one corner;
@@ -1012,6 +1012,76 @@ class EvidenceIdentity(ScratchTree):
 
 
 class ImplementationIdentity(ScratchTree):
+    def test_corner_selectors_are_mutually_exclusive(self):
+        for rel, scalar in ((REQUEST, CORNERS[0]), (SDF_REQUEST, CORNERS[2])):
+            edit_json(self.tmp, rel, lambda d: d["pdk"].update(corner=scalar))
+        errors, rows, _ = run_check(self.tmp)
+        for rel in (REQUEST, SDF_REQUEST):
+            self.assertTrue(any(rel in e and "`pdk.corner`" in e and
+                                "`pdk.corners`" in e for e in errors), errors)
+        self.assertTrue(all(r["setup"] == r["hold"] == "MISSING" for r in rows))
+
+    def test_def_requests_default_to_routed_geometry(self):
+        edit_json(self.tmp, REQUEST, lambda d: d.pop("geometry_source"))
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d.update(geometry_source=None))
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d["pdk"].update(corner=None))
+        errors, _, out = run_check(self.tmp)
+        self.assertEqual(errors, [])
+        self.assertIn("ok     standalone run: 5/5", out)
+        self.assertIn("ok     spef/sdf run: 1/1", out)
+
+    def test_def_and_verilog_cannot_both_be_sta_inputs(self):
+        edit_json(self.tmp, REQUEST, lambda d: d.update(
+            verilog="../../layout/pnr/dac_digital.asbuilt.v"))
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d.update(verilog=None))
+        edit_json(self.tmp, SDF_REPORT, lambda d: d.update(
+            verilog_path={"path": ASBUILT_V, "scope": "repo"}))
+        errors, rows, out = run_check(self.tmp)
+        for rel in (REQUEST, SDF_REQUEST):
+            self.assertTrue(any(rel in e and "`verilog`" in e and "`def`" in e
+                                for e in errors), errors)
+        self.assertTrue(any(SDF_REPORT in e and "verilog_path" in e
+                            for e in errors), errors)
+        self.assertTrue(all(r["setup"] == r["hold"] == "MISSING" for r in rows))
+        self.assertNotIn("both reports analysed", out)
+
+    def test_digest_must_identify_repo_scoped_layout(self):
+        edit_json(self.tmp, REPORT, lambda d: d["def_path"].update(scope="external"))
+        edit_json(self.tmp, SDF_REPORT, lambda d: d["provenance"]["input"].update(
+            role="netlist"))
+        errors, rows, out = run_check(self.tmp)
+        self.assertTrue(any(REPORT in e and "def_path.scope" in e for e in errors), errors)
+        self.assertTrue(any(SDF_REPORT in e and "provenance.input.role" in e
+                            for e in errors), errors)
+        self.assertTrue(all(r["setup"] == r["hold"] == "MISSING" for r in rows))
+        self.assertNotIn("both reports analysed", out)
+
+    def test_matching_requests_and_decks_must_use_the_routed_library(self):
+        other = "gf180mcu_fd_sc_mcu9t5v0"
+
+        def rename_decks(doc):
+            for entry in doc["corners"]:
+                entry["deck"]["name"] = f"{other}__{entry['corner']}"
+
+        for _, request, report in cov.RUNS:
+            edit_json(self.tmp, request, lambda d: d["pdk"].update(cell_library=other))
+            edit_json(self.tmp, report, rename_decks)
+        errors, rows, out = run_check(self.tmp)
+        for rel in (REQUEST, SDF_REQUEST):
+            self.assertTrue(any(rel in e and "pdk.cell_library" in e and other in e
+                                and "gf180mcu_fd_sc_mcu7t5v0" in e for e in errors), errors)
+        self.assertTrue(all(r["setup"] == r["hold"] == "MISSING" for r in rows))
+        self.assertNotIn("both reports analysed", out)
+
+    def test_report_pdk_must_identify_the_routed_variant_and_build(self):
+        edit_json(self.tmp, REPORT, lambda d: d["provenance"]["pdk"].update(version=None))
+        edit_json(self.tmp, SDF_REPORT, lambda d: d["provenance"]["pdk"].update(name="sky130A"))
+        errors, rows, _ = run_check(self.tmp)
+        for rel, field in ((REPORT, "version"), (SDF_REPORT, "name")):
+            self.assertTrue(any(rel in e and f"provenance.pdk.{field}" in e
+                                for e in errors), errors)
+        self.assertTrue(all(r["setup"] == r["hold"] == "MISSING" for r in rows))
+
     def test_substituted_asbuilt_netlist_with_same_toplevel_fails(self):
         (self.tmp / ASBUILT_V).write_text(SUBSTITUTED_NETLIST)
         errors, _, out = run_check(self.tmp)

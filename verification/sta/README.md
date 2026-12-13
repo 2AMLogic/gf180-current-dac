@@ -202,7 +202,8 @@ What each row rests on:
   the five 3.3 V-family corners, and [`request.json`](request.json) must
   declare exactly that set. [`sdf.request.json`](sdf.request.json) declares
   the single nominal corner `tt_025C_3v30`. That supplemental row counts
-  toward the SPEF/SDF run only.
+  toward the SPEF/SDF run only. A request that sets both `pdk.corner` and
+  `pdk.corners` fails.
 - **Setup and hold.** A row counts as covered only when `timing_status` is
   `constrained` and `constraint_completeness` is `complete`. Both endpoint
   and register checks must have status `ok` and count zero, and the engine
@@ -216,7 +217,10 @@ What each row rests on:
 - **Voltage.** Read from the corner name and tied to the library by
   `deck.name` (`gf180mcu_fd_sc_mcu7t5v0__<corner>`). Each row records a
   SHA-256 library digest, and the nominal corner's digest must agree
-  across both reports.
+  across both reports. Each request's cell library must match the P&R
+  request, and each report's PDK name and version must match the run that
+  produced the routed DEF. [P&R request](../../layout/pnr/request.json)
+  · [P&R report](../../layout/pnr/dac_digital.report.json)
 - **Clock and I/O.** Both reports must record an ideal clock with
   `clock_uncertainty.applied: false`. Every corner must have zero skew and
   carry no `clock_propagation` evidence. Each request leaves
@@ -243,9 +247,10 @@ What each row rests on:
   The request enables SDF export and the report records the export's path
   and digest. That digest must match the bytes of the retained SDF selected
   by the as-built functional request.
-- **Implementation.** Both reports' `def_path` must be the committed
-  `layout/pnr/dac_digital.def` and their `provenance.input.content_hash` its
-  SHA-256. The as-built netlist that
+- **Implementation.** Each STA request selects the DEF as its sole geometry
+  input. Omitting `geometry_source` defaults to `routed`. Each report must
+  identify the committed `layout/pnr/dac_digital.def` with repository scope,
+  the `layout` input role and the DEF's SHA-256. The as-built netlist that
   [`dac_digital.asbuilt.request.json`](../functional/dac_digital.asbuilt.request.json)
   selects must be the one the [geometry section](#geometry) pairs with that
   DEF, compared by content hash. A failed pairing or netlist selection check

@@ -15,7 +15,8 @@ only (stdlib; no klt, PDK, network or tool run), and fails unless:
   the SPEF/SDF report holds one supplemental row at the nominal corner.
   Each corner has successful constraint checks and engine exit, and each
   worst path agrees with its engine check role and aggregate slack. Both
-  runs identify the same nominal library by digest;
+  runs identify the same nominal library by digest and match the routed
+  design's cell library, PDK variant and PDK version;
 - both runs use ideal clocks without uncertainty. The standalone run has
   zero wire RC, and the nominal run records complete annotation with the
   documented routed SPEF and an SDF export matching the retained copy;
@@ -45,6 +46,8 @@ ROOT = Path(__file__).resolve().parent.parent
 DR = "spec/decision-records/0008-digital-io-timing-budget.md"
 STA_README = "verification/sta/README.md"
 DEF = "layout/pnr/dac_digital.def"
+PNR_REQUEST = "layout/pnr/request.json"
+PNR_REPORT = "layout/pnr/dac_digital.report.json"
 ASBUILT_V = "layout/pnr/dac_digital.asbuilt.v"
 ASBUILT_REQUEST = "verification/functional/dac_digital.asbuilt.request.json"
 STANDALONE, SPEF_SDF = "standalone", "spef/sdf"
@@ -65,7 +68,8 @@ DELAY_PORTS = {
                for i in range(width)},
 }
 INPUTS = (
-    DR, STA_README, DEF, ASBUILT_V, ASBUILT_REQUEST, SPEF, RETAINED_SDF,
+    DR, STA_README, DEF, PNR_REQUEST, PNR_REPORT, ASBUILT_V, ASBUILT_REQUEST,
+    SPEF, RETAINED_SDF,
     *(path for _, request, report in RUNS for path in (request, report)),
 )
 PAIRING = ((DEF, "layout/pnr/dac_digital.def"),
@@ -111,6 +115,30 @@ def _load(root, rel, errors):
         errors.append(f"{rel}: not a JSON object")
         return None
     return doc
+
+
+def _field(doc, dotted_name):
+    for key in dotted_name.split("."):
+        if not isinstance(doc, dict):
+            return None
+        doc = doc.get(key)
+    return doc
+
+
+def _check_routed_fields(root, rel, doc, route_rel, fields, errors):
+    """Match technology identifiers to the P&R record that produced the DEF."""
+    route = _load(root, route_rel, errors)
+    if route is None:
+        return
+    for field in fields:
+        expected = _field(route, field)
+        actual = _field(doc, field)
+        if not isinstance(expected, str) or not expected.strip():
+            errors.append(f"{route_rel}: missing or invalid `{field}` "
+                          f"for comparison with {rel}")
+        elif actual != expected:
+            errors.append(f"{rel}: `{field}` is {actual!r}, "
+                          f"but {route_rel} records {expected!r}")
 
 
 def _number(value):
@@ -296,7 +324,14 @@ def _check_request(root, run, rel, budget, errors):
     constraints = doc.get("constraints")
     pdk = pdk if isinstance(pdk, dict) else {}
     constraints = constraints if isinstance(constraints, dict) else {}
+    if pdk.get("corner") is not None and pdk.get("corners") is not None:
+        errors.append(f"{rel}: `pdk.corner` and `pdk.corners` are mutually exclusive")
+    if "verilog" in doc:
+        errors.append(f"{rel}: routed STA requires `def` as its only geometry input "
+                      f"but also specifies `verilog` {doc['verilog']!r}")
+    _check_routed_fields(root, rel, doc, PNR_REQUEST, ("pdk.cell_library",), errors)
     port, period = _request_clock(constraints, run, rel, budget, errors)
+    geometry = doc.get("geometry_source")
     request = {
         "corners": pdk.get("corners"),
         "cell_library": pdk.get("cell_library"),
@@ -304,7 +339,7 @@ def _check_request(root, run, rel, budget, errors):
         "spef": _resolve(rel, doc.get("spef")),
         "sdf": doc.get("sdf", False),
         "toplevel": doc.get("hdl_toplevel"),
-        "geometry_source": doc.get("geometry_source"),
+        "geometry_source": "routed" if geometry is None else geometry,
         "clock_port": port,
         "clock_period_ns": period,
     }
@@ -683,21 +718,30 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
     label = f"{report_rel}: {name} run"
     _check_false_paths(report.get("false_path_from"), label,
                        "false_path_from", errors)
-    def_path = report.get("def_path")
-    def_path = def_path.get("path") if isinstance(def_path, dict) else None
+    def_path = _field(report, "def_path.path")
     if request["def"] != DEF or def_path != DEF:
         errors.append(
             f"{label}: DEF path is {def_path!r} in the report and "
             f"{request['def']!r} in the request, not the committed {DEF}"
         )
-    provenance = report.get("provenance")
-    source = provenance.get("input") if isinstance(provenance, dict) else None
-    digest = source.get("content_hash") if isinstance(source, dict) else None
+    scope = _field(report, "def_path.scope")
+    if scope != "repo":
+        errors.append(f"{label}: `def_path.scope` is {scope!r}, expected 'repo' for {DEF}")
+    if report.get("verilog_path") is not None:
+        errors.append(f"{label}: a routed DEF report must have no `verilog_path`, "
+                      f"found {report['verilog_path']!r}")
+    role = _field(report, "provenance.input.role")
+    if role != "layout":
+        errors.append(f"{label}: `provenance.input.role` is {role!r}, "
+                      f"expected 'layout' for {DEF}")
+    digest = _field(report, "provenance.input.content_hash")
     if def_hash is not None and digest != "sha256:" + def_hash:
         errors.append(
             f"{label}: `provenance.input.content_hash` {digest!r} does not "
             f"identify the committed {DEF} (sha256:{def_hash})"
         )
+    _check_routed_fields(root, report_rel, report, PNR_REPORT,
+                         ("provenance.pdk.name", "provenance.pdk.version"), errors)
     for key, request_key in (("hdl_toplevel", "toplevel"),
                              ("geometry_source", "geometry_source")):
         if report.get(key) != request[request_key]:
