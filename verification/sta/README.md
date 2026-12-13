@@ -213,10 +213,12 @@ What each row rests on:
   reports, including the two nominal rows. The worst setup and hold
   slacks and the corresponding path slacks must be finite and below the
   unconstrained sentinel in magnitude. Each path must name its startpoint
-  and endpoint and pair its setup or hold check type with the corresponding
-  engine role, including output-port checks. The path must report
-  `consistent_with_aggregate: true` and agree with its aggregate within the
-  STA tool's 1e-4 ns tolerance. A missing or duplicated corner row fails.
+  and endpoint. Boundary startpoints must be decoder data inputs, and
+  boundary endpoints and output-delay checks must use decoder outputs.
+  Each path's setup or hold check type must match its engine role. The path
+  must report `consistent_with_aggregate: true` and agree with its aggregate
+  within the STA tool's 1e-4 ns tolerance. A missing or duplicated corner
+  row fails.
 - **Voltage.** Read from the corner name and tied to the library by
   `deck.name` (`gf180mcu_fd_sc_mcu7t5v0__<corner>`). Each row records a
   SHA-256 library digest. Both nominal rows must match the deck name
@@ -239,11 +241,14 @@ What each row rests on:
   direction has explicit minimum and maximum bounds. Each port's effective
   bounds must match DR-0008 and agree across both runs.
   Requests and reports must time paths from every decoder data input.
-  The runs share DR-0008's constraints, DEF, toplevel, cell library and engine.
+  Both STA reports must match the engine and build recorded by the routed
+  P&R report, as required for the timing comparison in #150.
 - **Interconnect and SDF.** The standalone run must show zero wire RC,
   with no SPEF input, wire-load model or SDF export and a
   `parasitics_source` of `none`. The SPEF/SDF run must annotate every design
-  net using the SPEF named in its request. Reader warnings, a measured
+  net using the SPEF named in its request. The SPEF-side and design-side
+  counts must agree on how many net names matched. The SPEF can declare
+  extra names, so the totals can differ. Reader warnings, a measured
   unchanged delay fingerprint, or an unannotated driver on a timed net
   invalidate the nominal row. An unknown fingerprint is allowed, and
   floating drivers are excluded from the unannotated count. The selected

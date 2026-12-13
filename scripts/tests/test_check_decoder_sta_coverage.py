@@ -44,6 +44,7 @@ SCRIPT = ROOT / "scripts" / "check_decoder_sta_coverage.py"
 DR = "spec/decision-records/0008-digital-io-timing-budget.md"
 STA_README = "verification/sta/README.md"
 DEF = "layout/pnr/dac_digital.def"
+PNR_REPORT = "layout/pnr/dac_digital.report.json"
 ASBUILT_V = "layout/pnr/dac_digital.asbuilt.v"
 ASBUILT_REQUEST = "verification/functional/dac_digital.asbuilt.request.json"
 REQUEST = "verification/sta/request.json"
@@ -278,6 +279,31 @@ class InconsistentAssumptions(ScratchTree):
                                     for e in errors), errors)
                 self.assertEqual(rows[-1]["hold"], "MISSING")
                 self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_worst_paths_must_use_declared_boundary_ports(self):
+        cases = (
+            ("hold", {"startpoint": "din[10]"}, "startpoint", "din[10]"),
+            ("setup", {"startpoint": "t_q[0]"}, "startpoint", "t_q[0]"),
+            ("setup", {"check_type": "output_setup", "engine_check_role": "output setup",
+                       "endpoint": "t_q[63]"}, "endpoint", "t_q[63]"),
+            ("hold", {"check_type": "output_hold", "engine_check_role": "output hold",
+                      "endpoint": "_31_/D"}, "endpoint", "_31_/D"),
+        )
+        corner = CORNERS[2]
+        for check, changes, point, pin in cases:
+            with self.subTest(check=check, point=point, pin=pin):
+                shutil.copyfile(ROOT / REPORT, self.tmp / REPORT)
+                path_key = f"worst_{check}_path"
+                edit_json(self.tmp, REPORT,
+                          lambda d: corner_of(d, corner)[path_key].update(changes))
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(
+                    REPORT in e and corner in e and f"{path_key}.{point}" in e
+                    and pin in e for e in errors), errors)
+                row = next(r for r in rows if r["corner"] == corner)
+                self.assertEqual(row[check], "MISSING")
+                self.assertNotIn("ok     standalone run:", out)
+                self.assertIn("ok     spef/sdf run: 1/1 corners", out)
 
     def test_worst_path_engine_role_must_match_its_check(self):
         for report, run in ((REPORT, "standalone"), (SDF_REPORT, "spef/sdf")):
@@ -871,6 +897,30 @@ class InconsistentAssumptions(ScratchTree):
                             for e in errors), errors)
         self.assertNotIn("ok     spef/sdf run:", out)
 
+    def test_spef_annotation_must_agree_on_matched_net_names(self):
+        for matched, total in ((0, 182), (183, 183), (182, 181),
+                               (True, 182), (182, "182"), (182, None)):
+            with self.subTest(matched=matched, total=total):
+                edit_json(self.tmp, SDF_REPORT, lambda d: d["corners"][0][
+                    "spef_annotation"].update(nets_annotated=matched, nets_total=total))
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(
+                    SDF_REPORT in e and CORNERS[0] in e and "nets_annotated" in e
+                    and "design_nets_annotated" in e for e in errors), errors)
+                self.assertEqual((rows[-1]["setup"], rows[-1]["hold"]),
+                                 ("MISSING", "MISSING"))
+                self.assertNotIn("182/182 nets", out)
+                self.assertNotIn("ok     spef/sdf run:", out)
+                self.assertIn("ok     standalone run: 5/5 corners", out)
+
+    def test_spef_can_have_more_net_names_than_the_design(self):
+        edit_json(self.tmp, SDF_REPORT, lambda d: d["corners"][0][
+            "spef_annotation"].update(nets_total=183))
+        errors, _, out = run_check(self.tmp)
+        self.assertEqual(errors, [])
+        self.assertIn("ok     spef/sdf run: 1/1 corners", out)
+        self.assertIn("182/182 nets", out)
+
     def test_spef_completeness_requires_consistent_annotation_evidence(self):
         for field, value in (("reader_warning_count", 1), ("delay_changed", False),
                              ("reader_warning_count", False), ("delay_changed", 1),
@@ -1186,6 +1236,22 @@ class EvidenceIdentity(ScratchTree):
             self.assertTrue(any(
                 rel in e and "engine_version" in e for e in errors), errors)
         self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_agreeing_sta_engines_must_match_the_routed_report(self):
+        for field, value in (("engine", "other"),
+                             ("engine_version", "26Q3-771-g7cfb2105c9")):
+            with self.subTest(field=field):
+                for rel in (REPORT, SDF_REPORT):
+                    shutil.copyfile(ROOT / rel, self.tmp / rel)
+                    edit_json(self.tmp, rel, lambda d: d.update({field: value}))
+                errors, rows, out = run_check(self.tmp)
+                for rel in (REPORT, SDF_REPORT):
+                    self.assertTrue(any(
+                        rel in e and PNR_REPORT in e and field in e and value in e
+                        for e in errors), errors)
+                self.assertTrue(all(r["setup"] == r["hold"] == "MISSING" for r in rows))
+                self.assertNotIn("ok     standalone run:", out)
+                self.assertNotIn("ok     spef/sdf run:", out)
 
 
 class ImplementationIdentity(ScratchTree):

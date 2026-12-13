@@ -13,10 +13,11 @@ only (stdlib; no klt, PDK, network or tool run), and fails unless:
 - the five-corner standalone report holds one row per declared corner with a
   constrained, complete setup and a hold result (no `1e+39` sentinel), and
   the SPEF/SDF report holds one supplemental row at the nominal corner.
-  Each corner has successful constraint checks and a distinct engine run, and each
-  worst path agrees with its engine check role and aggregate slack. Both
-  runs match the routed design's nominal Liberty deck by name and digest,
-  as well as its cell library, PDK variant and PDK version;
+  Each corner has successful constraint checks and a distinct engine run.
+  Each worst path uses valid decoder ports at the boundary and agrees with
+  its engine check role and aggregate slack. Both runs match the routed
+  design's nominal Liberty deck by name and digest, as well as its cell
+  library, PDK variant, PDK version, engine and build;
 - both runs use ideal clocks without uncertainty. The standalone run has
   zero wire RC, and the nominal run records complete annotation with the
   documented routed SPEF and an SDF export matching the retained copy;
@@ -126,7 +127,7 @@ def _field(doc, dotted_name):
 
 
 def _check_routed_fields(rel, doc, route_rel, route, fields, errors):
-    """Match technology identifiers to the P&R record that produced the DEF."""
+    """Match identifiers to the P&R record that produced the DEF."""
     if route is None:
         return
     for field in fields:
@@ -511,6 +512,16 @@ def _result(entry, check, where, errors):
                 f"found {path.get(key)!r}"
             )
         return False
+    # OpenSTA reports instance pins as instance/pin and decoder ports by name.
+    for key, direction in (("startpoint", "input"), ("endpoint", "output")):
+        point = path[key]
+        output_check = key == "endpoint" and check_type == f"output_{check}"
+        if (output_check or "/" not in point) and point not in DELAY_PORTS[direction]:
+            errors.append(
+                f"{where}: `{path_key}.{key}` names {point!r}; expected "
+                f"a timed decoder {direction} port"
+            )
+            return False
     role = path.get("engine_check_role")
     expected_role = check_type.replace("_", " ")
     if role != expected_role:
@@ -688,6 +699,16 @@ def _check_spef_annotation(annotation, where, errors):
             f"{where}: SPEF annotation is incomplete: {annotated!r} of "
             f"{total!r} design nets annotated"
         )
+    spef_annotated = annotation.get("nets_annotated")
+    spef_total = annotation.get("nets_total")
+    if (type(spef_annotated) is not int or type(spef_total) is not int
+            or not 0 < spef_annotated <= spef_total or spef_annotated != annotated):
+        errors.append(
+            f"{where}: SPEF annotation name counts disagree: "
+            f"`nets_annotated` {spef_annotated!r} of `nets_total` {spef_total!r}, "
+            f"`design_nets_annotated` {annotated!r} of `design_nets_total` {total!r}; "
+            "both sides must report the same matched count within their totals"
+        )
     warnings = annotation.get("reader_warning_count")
     if type(warnings) is not int or warnings != 0:
         errors.append(f"{where}: `spef_annotation.reader_warning_count` "
@@ -795,6 +816,10 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             f"identify the committed {DEF} (sha256:{def_hash})"
         )
     route = _load(root, PNR_REPORT, errors)
+    engine_before = len(errors)
+    _check_routed_fields(report_rel, report, PNR_REPORT, route,
+                         ("engine", "engine_version"), errors)
+    engine_matches_route = route is not None and len(errors) == engine_before
     _check_routed_fields(report_rel, report, PNR_REPORT, route,
                          ("provenance.pdk.name", "provenance.pdk.version"), errors)
     routed_provenance = _field(route, "provenance")
@@ -933,7 +958,7 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
         rows.append(row)
 
     return {"request": request, "rel": report_rel,
-            "engine": (report.get("engine"), report.get("engine_version")),
+            "engine_matches_route": engine_matches_route,
             "nominal_deck_hash": nominal_deck_hash,
             "deck_hashes": deck_hashes}
 
@@ -1025,21 +1050,6 @@ def check_sta_coverage(errors, root=None):
             if different:
                 errors.append(f"{RUNS[1][1]}: effective {side} delay bounds differ "
                               f"from the standalone request for {', '.join(different)}")
-        for index in (0, 1):
-            engine, version = runs[index]["engine"]
-            if (not isinstance(engine, str) or not engine
-                    or not isinstance(version, str) or not version):
-                errors.append(
-                    f"{RUNS[index][2]}: the report must identify its engine "
-                    f"and build; `engine` is {engine!r} and `engine_version` "
-                    f"is {version!r}"
-                )
-        if runs[0]["engine"] != runs[1]["engine"]:
-            errors.append(
-                f"{RUNS[1][2]}: engine is {runs[1]['engine'][0]!r} "
-                f"{runs[1]['engine'][1]!r}; the standalone report has "
-                f"{runs[0]['engine'][0]!r} {runs[0]['engine'][1]!r}"
-            )
         standalone_deck = runs[0]["nominal_deck_hash"]
         supplemental_deck = runs[1]["nominal_deck_hash"]
         if (standalone_deck is not None and supplemental_deck is not None
@@ -1062,7 +1072,11 @@ def check_sta_coverage(errors, root=None):
                 f"`deck.content_hash` {deck_hash} is attributed to distinct "
                 f"corners {named}; each corner needs its own library deck"
             )
+    engine_basis_clean = all(
+        run["engine_matches_route"] for run in runs if run is not None
+    )
     shared_clean = (declaration_clean and pairing_clean and netlist_clean
+                    and engine_basis_clean
                     and len(errors) == run_before)
     _check_distinct_invocations(rows, errors)
 
