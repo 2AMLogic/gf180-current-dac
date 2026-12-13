@@ -153,6 +153,11 @@ def _same(a, b):
     return _number(a) and _number(b) and a == b
 
 
+def _disabled(value):
+    """KLT treats an omitted or null request flag as false."""
+    return value is None or value is False
+
+
 def _resolve(rel, value):
     """`value` as a repo-relative path, resolved against `rel`'s directory."""
     if (not isinstance(value, str) or not value or value.startswith("$")
@@ -433,7 +438,7 @@ def _check_request(root, run, rel, budget, errors):
         "cell_library": pdk.get("cell_library"),
         "def": _resolve(rel, doc.get("def")),
         "spef": _resolve(rel, doc.get("spef")),
-        "sdf": doc.get("sdf", False),
+        "sdf": doc.get("sdf"),
         "toplevel": doc.get("hdl_toplevel"),
         "geometry_source": "routed" if geometry is None else geometry,
         "clock_port": port,
@@ -466,10 +471,10 @@ def _check_request(root, run, rel, budget, errors):
         errors.append(f"{rel}: `def` does not name a path inside the tree")
     if doc.get("spef") is not None and request["spef"] is None:
         errors.append(f"{rel}: `spef` does not name a single SPEF inside the tree")
-    if constraints.get("propagated_clock", False) is not False:
+    if not _disabled(constraints.get("propagated_clock")):
         errors.append(
             f"{rel}: ideal clock requires `constraints.propagated_clock` "
-            "to be false or omitted"
+            "to be false, null or omitted"
         )
     uncertainty = constraints.get("clock_uncertainty_ns")
     if uncertainty is not None:
@@ -1059,8 +1064,9 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             )
         if spef_path is not None:
             errors.append(f"{label}: zero wire RC requires a null `spef_path`")
-        if request["sdf"] is not False:
-            errors.append(f"{request_rel}: standalone run must omit SDF export")
+        if not _disabled(request["sdf"]):
+            errors.append(f"{request_rel}: standalone run must disable SDF export "
+                          "by setting `sdf` to false or null, or omitting it")
         source, treatment = "none", "zero wire RC"
     else:
         if request["sdf"] is not True:
@@ -1242,8 +1248,10 @@ def check_sta_coverage(errors, root=None):
         )
 
     second = runs[1]["request"] if runs[1] else None
-    run_before = len(errors)
+    nominal_deck_conflict = False
     if first is not None and second is not None:
+        # Each run has already checked these fields against the timing budget
+        # and routed implementation. A difference is diagnostic for the pair.
         shared = [
             ("constraints.clock_port", "clock_port"),
             ("constraints.clock_period_ns", "clock_period_ns"),
@@ -1267,6 +1275,7 @@ def check_sta_coverage(errors, root=None):
         supplemental_deck = runs[1]["nominal_deck_hash"]
         if (standalone_deck is not None and supplemental_deck is not None
                 and standalone_deck != supplemental_deck):
+            nominal_deck_conflict = True
             errors.append(
                 f"{RUNS[1][2]}: nominal corner {NOMINAL_CORNER!r} "
                 f"`deck.content_hash` is {supplemental_deck}, but "
@@ -1275,7 +1284,7 @@ def check_sta_coverage(errors, root=None):
     shared_clean = (declaration_clean and pairing_clean and selection_clean
                     and all(run["engine_matches_route"]
                             for run in runs if run is not None)
-                    and len(errors) == run_before)
+                    and not nominal_deck_conflict)
     for row in rows:
         # A failed shared binding withholds every row; a run whose own
         # toplevel mismatches withholds only that run's rows.
@@ -1284,6 +1293,10 @@ def check_sta_coverage(errors, root=None):
         if (shared_unbound or run_unbound) and (
                 row["setup"] == "ok" or row["hold"] == "ok"):
             row.update(setup="UNBOUND", hold="UNBOUND")
+        elif not declaration_clean:
+            for check in ("setup", "hold"):
+                if row[check] == "ok":
+                    row[check] = "UNVERIFIED"
     owners = {}
     for index, run in enumerate(runs):
         if run is None:

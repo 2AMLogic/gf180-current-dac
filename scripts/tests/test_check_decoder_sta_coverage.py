@@ -514,6 +514,23 @@ class InconsistentAssumptions(ScratchTree):
         self.assertTrue(any(
             "the standalone request has 10.0" in e for e in errors), errors)
 
+    def test_wrong_input_delay_preserves_the_independent_run(self):
+        for request, run, other_summary in (
+                (REQUEST, "standalone", "ok     spef/sdf run: 1/1"),
+                (SDF_REQUEST, "spef/sdf", "ok     standalone run: 5/5")):
+            with self.subTest(request=request):
+                edit_json(self.tmp, request, lambda d: d["constraints"].update(
+                    input_delay_ns=2.5))
+                errors, rows, out = run_check(self.tmp)
+                shutil.copyfile(ROOT / request, self.tmp / request)
+                self.assertTrue(any(request in e and "input_delay_ns" in e
+                                    for e in errors), errors)
+                for row in rows:
+                    status = "MISSING" if row["run"] == run else "ok"
+                    self.assertEqual((row["setup"], row["hold"]), (status, status))
+                self.assertNotIn(f"ok     {run} run:", out)
+                self.assertIn(other_summary, out)
+
     def test_per_port_delay_bounds_must_match_dr0008(self):
         cases = (
             ("input_delays", "din[9]", {"max_ns": 7.0}, ("min_ns", "max_ns")),
@@ -755,6 +772,31 @@ class InconsistentAssumptions(ScratchTree):
                 self.assertNotIn("None clock", out)
                 self.assertNotIn("ok     standalone run:", out)
                 self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_null_request_flags_match_the_pinned_defaults(self):
+        for request in (REQUEST, SDF_REQUEST):
+            edit_json(self.tmp, request, lambda d: d["constraints"].update(
+                propagated_clock=None))
+        edit_json(self.tmp, REQUEST, lambda d: d.update(sdf=None))
+        self.assertEqual(run_check(self.tmp), run_check(ROOT))
+
+    def test_null_supplemental_sdf_withholds_export_credit(self):
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d.update(sdf=None))
+        errors, rows, out = run_check(self.tmp)
+        self.assertTrue(any(SDF_REQUEST in e and "sdf: true" in e for e in errors))
+        self.assertEqual((rows[-1]["setup"], rows[-1]["hold"]), ("MISSING", "MISSING"))
+        self.assertIn("ok     standalone run: 5/5", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_numeric_zero_is_invalid_for_optional_booleans(self):
+        edit_json(self.tmp, REQUEST, lambda d: d.update(sdf=0))
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d["constraints"].update(
+            propagated_clock=0))
+        errors, rows, _ = run_check(self.tmp)
+        self.assertTrue(any(REQUEST in e and "SDF export" in e for e in errors), errors)
+        self.assertTrue(any(SDF_REQUEST in e and "propagated_clock" in e for e in errors),
+                        errors)
+        self.assertTrue(all(r["setup"] == r["hold"] == "MISSING" for r in rows))
 
     def test_ideal_report_cannot_hide_propagated_clock_requests(self):
         for rel in (REQUEST, SDF_REQUEST):
@@ -1183,21 +1225,27 @@ class InconsistentAssumptions(ScratchTree):
         self.assertEqual(len(errors), 1, errors)
         self.assertIn(DR, errors[0])
         self.assertIn("no `| corner | ...` table", errors[0])
-        self.assertEqual(len(rows), 6)
+        self.assertEqual([(r["setup"], r["hold"]) for r in rows],
+                         [("UNVERIFIED", "UNVERIFIED")] * 6)
         self.assertNotIn("ok     standalone run:", out)
         self.assertNotIn("ok     spef/sdf run:", out)
 
     def test_dr_without_budget_rows_fails_loudly(self):
         path = self.tmp / DR
-        text = path.read_text()
-        path.write_text("".join(
-            line for line in text.splitlines(keepends=True)
-            if not line.startswith("| clock period |")))
-        errors, _, _ = run_check(self.tmp)
-        self.assertEqual(len(errors), 1, errors)
-        self.assertIn(DR, errors[0])
-        self.assertIn("`clock_period_ns`", errors[0])
-        self.assertNotIn("`input_delay_ns`", errors[0])
+        lines = path.read_text().splitlines(keepends=True)
+        for label, field in (("clock period", "clock_period_ns"),
+                             ("input arrival window", "input_delay_ns"),
+                             ("required output time", "output_delay_ns")):
+            with self.subTest(field=field):
+                path.write_text("".join(line for line in lines
+                                        if not line.startswith(f"| {label}")))
+                errors, rows, out = run_check(self.tmp)
+                self.assertEqual(errors, [
+                    f"{DR}: cannot read the decision table rows for `{field}`"])
+                self.assertEqual([(r["setup"], r["hold"]) for r in rows],
+                                 [("UNVERIFIED", "UNVERIFIED")] * 6)
+                self.assertNotIn("ok     standalone run:", out)
+                self.assertNotIn("ok     spef/sdf run:", out)
 
     def test_dr_table_corner_outside_the_3v3_family_fails(self):
         path = self.tmp / DR

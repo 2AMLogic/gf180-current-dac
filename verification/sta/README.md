@@ -220,6 +220,8 @@ What each row rests on:
   must report `consistent_with_aggregate: true` and agree with its aggregate
   within the STA tool's 1e-4 ns tolerance. A missing corner row fails. If a
   report repeats a corner, both setup and hold are marked `AMBIGUOUS`.
+  An unreadable or invalid DR-0008 corner list or timing budget leaves
+  otherwise covered results visible as `UNVERIFIED` in both runs.
 - **Voltage.** Read from the corner name and tied to the library by
   `deck.name` (`gf180mcu_fd_sc_mcu7t5v0__<corner>`). Each row records a
   SHA-256 library digest. Both nominal rows must match the deck name
@@ -229,8 +231,9 @@ What each row rests on:
   · [P&R report](../../layout/pnr/dac_digital.report.json)
 - **Clock and I/O.** Both reports must record an ideal clock with
   `clock_uncertainty.applied: false`. Every corner must have zero skew and
-  carry no `clock_propagation` evidence. Each request leaves
-  `constraints.clock_uncertainty_ns` omitted or null. The request supplies
+  carry no `clock_propagation` evidence. Both tool pins treat an omitted,
+  null or false `constraints.propagated_clock` as an ideal clock. Each request
+  leaves `constraints.clock_uncertainty_ns` omitted or null. The request supplies
   the I/O delays and, when the report omits the clock target, the
   clock port and period marked `(request)` in the table. Both requests must
   use the `clk` port named by DR-0008, and a reported clock target must match
@@ -258,7 +261,8 @@ What each row rests on:
   P&R report, as required for the timing comparison in #150.
 - **Interconnect and SDF.** The standalone run must show zero wire RC,
   with no SPEF input, wire-load model or SDF export and a
-  `parasitics_source` of `none`. The SPEF/SDF run must annotate every design
+  `parasitics_source` of `none`. An omitted, null or false `sdf` disables
+  export. The SPEF/SDF run requires `sdf: true` and must annotate every design
   net using the SPEF named in its request. Neither request selects an
   interconnect sweep. A row carrying a sweep's `interconnect_corner` or
   `spef_path` field loses setup and hold coverage. The checker counts distinct
