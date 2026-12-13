@@ -14,6 +14,9 @@ this cell-delay-only STA report `met` even against the draft budget. Substitutin
 the in-flow P&R report gives `unmet / wrong_kind`. The in-flow report is the
 current reference for timing with wire RC.
 See the [T1 checklist, item 5](../../manifests/design-evidence-tiers.md).
+A repeatable [coverage check](#coverage-check) ties these records to
+DR-0008's corner list and to the routed implementation and gates in CI; it
+grades no slack.
 
 ## Command
 
@@ -155,6 +158,84 @@ The reported `fmax_mhz` (210.1 at `tt_025C_3v30`) is derived from setup
 slack under that provisional budget. `estimated_power_mw` (2.47 at tt) uses
 engine-default activity and `estimate_only` parasitics for an order-of-magnitude
 power estimate.
+
+## Coverage check
+
+[`scripts/check_decoder_sta_coverage.py`](../../scripts/check_decoder_sta_coverage.py)
+reconciles both committed reports with DR-0008's corner list and with the
+routed implementation, reading checked-in files only (stdlib, no tool run),
+and prints the coverage table. Run from anywhere:
+
+```
+python3 scripts/check_decoder_sta_coverage.py
+```
+
+Exit 0 when every condition below holds; exit 1 with `FAIL` lines naming the
+offending corner or artifact otherwise. Its regression tests
+([`scripts/tests/test_check_decoder_sta_coverage.py`](../../scripts/tests/test_check_decoder_sta_coverage.py)),
+including the check against the committed tree, run in `scripts/check_ci.py`
+on every offline CI run. Output on the committed inputs:
+
+```
+ok     spec/decision-records/0008-digital-io-timing-budget.md (status proposed) declares 5 corners over 3v00/3v30/3v60: tt_025C_3v30, ss_n40C_3v00, ss_125C_3v00, ff_125C_3v60, ff_n40C_3v60
+ok     both reports analysed layout/pnr/dac_digital.def (sha256:36ea425f3fd0464001f37d400d8e3e62107ef2a2eab3e88fcc00afc381dcae25); layout/pnr/dac_digital.asbuilt.v (sha256:bb51f8880448be28aebd37eece82494295dcaf61ea231ba3012f6db8bb1ffa4b) is the pairing verification/sta/README.md documents and the netlist verification/functional/dac_digital.asbuilt.request.json selects
+
+standalone run: request verification/sta/request.json, report verification/sta/dac_digital.report.json
+run         corner        voltage  setup  hold  clock                               io in/out   interconnect
+standalone  tt_025C_3v30  3.30 V   ok     ok    clk 10.0 ns (request), ideal clock  3.0/3.0 ns  zero wire RC
+standalone  ss_n40C_3v00  3.00 V   ok     ok    clk 10.0 ns (request), ideal clock  3.0/3.0 ns  zero wire RC
+standalone  ss_125C_3v00  3.00 V   ok     ok    clk 10.0 ns (request), ideal clock  3.0/3.0 ns  zero wire RC
+standalone  ff_n40C_3v60  3.60 V   ok     ok    clk 10.0 ns (request), ideal clock  3.0/3.0 ns  zero wire RC
+standalone  ff_125C_3v60  3.60 V   ok     ok    clk 10.0 ns (request), ideal clock  3.0/3.0 ns  zero wire RC
+ok     standalone run: 5/5 corners with setup and hold coverage, zero wire RC
+
+spef/sdf run: request verification/sta/sdf.request.json, report verification/sta/dac_digital.sdf.report.json
+run       corner        voltage  setup  hold  clock                     io in/out   interconnect
+spef/sdf  tt_025C_3v30  3.30 V   ok     ok    clk 10.0 ns, ideal clock  3.0/3.0 ns  SPEF dac_digital.spef 182/182 nets
+ok     spef/sdf run: 1/1 corners with setup and hold coverage, SPEF dac_digital.spef 182/182 nets, supplemental nominal data
+```
+
+What each row rests on:
+
+- **Corner list.** The declared set is the corner table of
+  [DR-0008](../../spec/decision-records/0008-digital-io-timing-budget.md),
+  the five 3.3 V-family corners, and [`request.json`](request.json) must
+  declare exactly that set. [`sdf.request.json`](sdf.request.json) declares
+  one corner of it; its row is supplemental nominal data and never counts
+  toward the standalone run.
+- **Setup and hold.** A row counts as covered only when `timing_status` is
+  `constrained`, `constraint_completeness` is `complete` with no
+  unconstrained endpoint and no unclocked register, and the worst setup and
+  worst hold slacks are real numbers with their worst paths; the `1e+39`
+  sentinel of an unconstrained report does not count. A missing or duplicated
+  corner row fails.
+- **Voltage.** Read from the corner name and tied to the library by
+  `deck.name` (`gf180mcu_fd_sc_mcu7t5v0__<corner>`).
+- **Clock and I/O.** The reports omit the I/O delays, and the layout-pin
+  standalone report omits the clock, so both come from the corresponding
+  request — `(request)` in the clock column; the SPEF/SDF report's
+  `clock_targets` must agree with its request. Both requests must carry
+  DR-0008's budget, and the same constraints, DEF, toplevel, cell library and
+  engine.
+- **Interconnect.** The standalone run must be zero wire RC: no `spef` in the
+  request, a null `spef_path`, no wire-load model and `parasitics_source`
+  `none`. The SPEF/SDF run must load the SPEF its request names, with every
+  design net annotated.
+- **Implementation.** Both reports' `def_path` must be the committed
+  `layout/pnr/dac_digital.def` and their `provenance.input.content_hash` its
+  SHA-256. The as-built netlist that
+  [`dac_digital.asbuilt.request.json`](../functional/dac_digital.asbuilt.request.json)
+  selects must be the one the [geometry section](#geometry) pairs with that
+  DEF, compared by content hash, so a substituted netlist that still declares
+  `module dac_digital` fails.
+
+The check bites, as its regression tests show on scratch copies: removing one
+corner's hold result fails naming that corner, and substituting the as-built
+netlist with one that declares the same top-level module fails naming
+`layout/pnr/dac_digital.asbuilt.v`.
+
+The check grades no slack. It runs against the proposed budget; numerical
+acceptance and the graded item 5 citation wait on spec ratification (#2).
 
 ## Interconnect basis: zero wire RC (standalone) vs estimated wire RC (in-flow)
 

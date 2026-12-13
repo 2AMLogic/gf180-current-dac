@@ -1,0 +1,641 @@
+#!/usr/bin/env python3
+"""Check the committed digital STA records against the DR-0008 corner list.
+
+T1 item 5 (digital) rests on the `klt sta` records under `verification/sta/`,
+and nothing tied those records to the corner list, the budget or the routed
+implementation they claim to cover. This check does, from checked-in files
+only (stdlib; no klt, PDK, network or tool run), and fails unless:
+
+- `verification/sta/request.json` declares exactly the 3.3 V-family corner
+  table of DR-0008, and both STA requests carry DR-0008's clock period and
+  I/O delays (the reports omit the I/O delays, so the request is their
+  source);
+- the five-corner standalone report holds one row per declared corner with a
+  constrained, complete setup and a hold result (no `1e+39` sentinel), and
+  the single-corner SPEF/SDF report holds one row for the corner its own
+  request declares. That nominal row is supplemental: it never fills a gap
+  in the standalone run;
+- every report's interconnect treatment matches its request: zero wire RC
+  for the standalone run (no SPEF, no wire-load model, `parasitics_source`
+  `none`), SPEF-annotated for the SPEF/SDF run;
+- both reports analysed the committed `layout/pnr/dac_digital.def` (path and
+  `provenance.input.content_hash`), and the as-built netlist the functional
+  request selects is the one the STA README pairs with that DEF, by content
+  hash, so a substituted netlist with the same top-level module fails.
+
+It grades no slack: DR-0008 is `proposed`, so numerical acceptance and the
+graded citation wait on spec ratification (#2). Run `python3
+scripts/check_decoder_sta_coverage.py` from anywhere to print the coverage
+table and exit 0, or exit 1 with `FAIL` lines naming the offending corner
+or artifact. An optional positional argument re-points the check at another
+tree root, for the tests.
+"""
+
+import hashlib
+import json
+import math
+import posixpath
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+DR = "spec/decision-records/0008-digital-io-timing-budget.md"
+STA_README = "verification/sta/README.md"
+DEF = "layout/pnr/dac_digital.def"
+ASBUILT_V = "layout/pnr/dac_digital.asbuilt.v"
+ASBUILT_REQUEST = "verification/functional/dac_digital.asbuilt.request.json"
+STANDALONE, SPEF_SDF = "standalone", "spef/sdf"
+RUNS = (
+    (STANDALONE, "verification/sta/request.json",
+     "verification/sta/dac_digital.report.json"),
+    (SPEF_SDF, "verification/sta/sdf.request.json",
+     "verification/sta/dac_digital.sdf.report.json"),
+)
+SPEF = "verification/sta/dac_digital.spef"
+INPUTS = (DR, STA_README, DEF, ASBUILT_V, ASBUILT_REQUEST, SPEF) + tuple(
+    path for _, request, report in RUNS for path in (request, report)
+)
+PAIRING = ((DEF, "layout/pnr/dac_digital.def"),
+           (ASBUILT_V, "dac_digital.asbuilt.v"))
+FAMILY = ("3v00", "3v30", "3v60")
+SENTINEL = 1e30
+COLUMNS = ("run", "corner", "voltage", "setup", "hold", "clock", "io in/out",
+           "interconnect")
+CORNER_RE = re.compile(r"^[a-z]{2}_n?\d+C_(\d)v(\d{2})$")
+BUDGET_ROWS = (
+    ("clock_period_ns", r"^\|\s*clock period\s*\|\s*(\d+(?:\.\d+)?)\s*ns\b"),
+    ("input_delay_ns",
+     r"^\|\s*input arrival window[^|\n]*\|\s*(\d+(?:\.\d+)?)\s*ns\b"),
+    ("output_delay_ns",
+     (r"^\|\s*required output time[^|\n]*\|\s*(?:valid\s+)?"
+      r"(\d+(?:\.\d+)?)\s*ns\b")),
+)
+CONSTRAINTS = ("clock_port", "clock_period_ns", "input_delay_ns",
+               "output_delay_ns")
+
+
+def _read(root, rel, errors):
+    try:
+        return (root / rel).read_text()
+    except OSError as exc:
+        errors.append(f"{rel}: unreadable: {exc}")
+        return None
+
+
+def _load(root, rel, errors):
+    text = _read(root, rel, errors)
+    if text is None:
+        return None
+    try:
+        doc = json.loads(text)
+    except ValueError as exc:
+        errors.append(f"{rel}: invalid JSON: {exc}")
+        return None
+    if not isinstance(doc, dict):
+        errors.append(f"{rel}: not a JSON object")
+        return None
+    return doc
+
+
+def _number(value):
+    return (isinstance(value, (int, float)) and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
+def _same(a, b):
+    return _number(a) and _number(b) and float(a) == float(b)
+
+
+def _resolve(rel, value):
+    """`value` as a repo-relative path, resolved against `rel`'s directory."""
+    if not isinstance(value, str) or not value or value.startswith("$"):
+        return None
+    path = posixpath.normpath(posixpath.join(posixpath.dirname(rel), value))
+    return None if path.startswith("..") else path
+
+
+def _supply(corner):
+    m = CORNER_RE.match(corner) if isinstance(corner, str) else None
+    return f"{m.group(1)}v{m.group(2)}" if m else None
+
+
+def voltage(corner):
+    supply = _supply(corner)
+    if supply is None:
+        return None
+    volts, cents = supply.split("v")
+    return f"{int(volts)}.{cents} V"
+
+
+def _table(text, first_cell):
+    """Rows of the first markdown table whose header cell is `first_cell`."""
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if re.match(rf"^\|\s*{re.escape(first_cell)}\s*\|", line):
+            rows = []
+            for row in lines[i + 2:]:
+                if not row.startswith("|"):
+                    break
+                rows.append([cell.strip() for cell in
+                             row.strip().strip("|").split("|")])
+            return rows
+    return None
+
+
+def _documented(text, label):
+    m = re.search(rf"`{re.escape(label)}` \(sha256\s+`([0-9a-f]{{64}})`", text)
+    return m.group(1) if m else None
+
+
+def _sha256(root, rel, errors):
+    try:
+        return hashlib.sha256((root / rel).read_bytes()).hexdigest()
+    except OSError as exc:
+        errors.append(f"{rel}: unreadable: {exc}")
+        return None
+
+
+def _check_dr(root, errors):
+    text = _read(root, DR, errors)
+    if text is None:
+        return None
+    rows = _table(text, "corner")
+    if not rows:
+        errors.append(
+            f"{DR}: no `| corner | ...` table; cannot read the declared "
+            "corner list"
+        )
+        return None
+    corners = []
+    for row in rows:
+        corner = row[0].strip("`")
+        if _supply(corner) not in FAMILY:
+            errors.append(
+                f"{DR}: corner {corner!r} is not one of the 3.3 V-family "
+                f"supplies {'/'.join(FAMILY)}"
+            )
+        if corner in corners:
+            errors.append(f"{DR}: corner {corner!r} is listed twice")
+        corners.append(corner)
+    budget = {}
+    for key, pattern in BUDGET_ROWS:
+        m = re.search(pattern, text, re.M)
+        if m is not None:
+            budget[key] = float(m.group(1))
+    unreadable = [f"`{key}`" for key, _ in BUDGET_ROWS if key not in budget]
+    if unreadable:
+        errors.append(
+            f"{DR}: cannot read the decision table rows for "
+            + ", ".join(unreadable)
+        )
+    status = re.search(r"^\-\s*\*\*Status\*\*:\s*(\S+)", text, re.M)
+    return {"corners": corners, "budget": budget,
+            "status": status.group(1) if status else "unknown"}
+
+
+def _check_request(root, rel, errors):
+    doc = _load(root, rel, errors)
+    if doc is None:
+        return None
+    pdk = doc.get("pdk")
+    constraints = doc.get("constraints")
+    pdk = pdk if isinstance(pdk, dict) else {}
+    constraints = constraints if isinstance(constraints, dict) else {}
+    request = {
+        "corners": pdk.get("corners"),
+        "cell_library": pdk.get("cell_library"),
+        "def": _resolve(rel, doc.get("def")),
+        "spef": _resolve(rel, doc.get("spef")),
+        "toplevel": doc.get("hdl_toplevel"),
+        "geometry_source": doc.get("geometry_source"),
+    }
+    for key in CONSTRAINTS:
+        request[key] = constraints.get(key)
+        valid = (isinstance(request[key], str) and request[key]
+                 if key == "clock_port" else _number(request[key]))
+        if not valid:
+            errors.append(
+                f"{rel}: `constraints.{key}` is missing or malformed"
+            )
+    corners = request["corners"]
+    if (not isinstance(corners, list) or not corners
+            or not all(isinstance(c, str) and c for c in corners)):
+        errors.append(
+            f"{rel}: `pdk.corners` is missing or not a non-empty list of "
+            "corner names"
+        )
+        request["corners"] = None
+    elif len(set(corners)) != len(corners):
+        errors.append(f"{rel}: `pdk.corners` lists a corner twice")
+    if request["def"] is None:
+        errors.append(f"{rel}: `def` does not name a path inside the tree")
+    return request
+
+
+def _check_pairing(root, errors):
+    """The committed DEF and as-built netlist are the README's documented
+    pair. Returns their sha256 hex digests (None where unreadable)."""
+    text = _read(root, STA_README, errors)
+    hashes = {}
+    for path, label in PAIRING:
+        got = _sha256(root, path, errors)
+        hashes[path] = got
+        want = _documented(text, label) if text is not None else None
+        if want is None:
+            errors.append(
+                f"{STA_README}: no documented sha256 for `{label}`; cannot "
+                "check the DEF/as-built Verilog pairing"
+            )
+        elif got is not None and got != want:
+            errors.append(
+                f"{path}: committed sha256:{got} is not the `{label}` digest "
+                f"documented in {STA_README} (sha256:{want})"
+            )
+    return hashes
+
+
+def _check_netlist_selection(root, toplevel, errors):
+    doc = _load(root, ASBUILT_REQUEST, errors)
+    if doc is None:
+        return
+    sources = doc.get("sources")
+    if not isinstance(sources, list):
+        errors.append(f"{ASBUILT_REQUEST}: `sources` is not a list")
+        return
+    selected = [p for p in (_resolve(ASBUILT_REQUEST, s) for s in sources)
+                if p is not None]
+    if selected.count(ASBUILT_V) != 1:
+        errors.append(
+            f"{ASBUILT_REQUEST}: selects {ASBUILT_V} "
+            f"{selected.count(ASBUILT_V)} times; the as-built netlist must be "
+            "selected exactly once"
+        )
+    if doc.get("hdl_toplevel") != toplevel:
+        errors.append(
+            f"{ASBUILT_REQUEST}: `hdl_toplevel` is "
+            f"{doc.get('hdl_toplevel')!r}, not the STA toplevel {toplevel!r}"
+        )
+    netlist = _read(root, ASBUILT_V, errors)
+    m = (re.search(r"^\s*module\s+(\w+)", netlist, re.M)
+         if netlist is not None else None)
+    if m is None or m.group(1) != toplevel:
+        declared = m.group(1) if m else None
+        errors.append(
+            f"{ASBUILT_V}: declares module {declared!r}, not the STA "
+            f"toplevel {toplevel!r}"
+        )
+
+
+def _result(entry, check, where, errors):
+    slack_key = "worst_slack_ns" if check == "setup" else "worst_hold_slack_ns"
+    path = entry.get(f"worst_{check}_path")
+    slack = entry.get(slack_key)
+    if not _number(slack) or abs(slack) >= SENTINEL:
+        detail = " (the unconstrained sentinel)" if _number(slack) else ""
+        errors.append(
+            f"{where}: no {check} result: `{slack_key}` is {slack!r}{detail}"
+        )
+        return False
+    valid = (isinstance(path, dict) and path.get("status") == "ok"
+             and path.get("check_type") == check
+             and isinstance(path.get("startpoint"), str)
+             and isinstance(path.get("endpoint"), str))
+    if not valid:
+        errors.append(
+            f"{where}: `worst_{check}_path` is missing or not a {check} "
+            f"path: {path!r}"
+        )
+        return False
+    return True
+
+
+def _check_corner(entry, corner, request, source, label, errors):
+    where = f"{label} corner {corner!r}"
+    constrained = True
+    if entry.get("timing_status") != "constrained":
+        errors.append(
+            f"{where}: `timing_status` is {entry.get('timing_status')!r}, "
+            "not \"constrained\""
+        )
+        constrained = False
+    completeness = entry.get("constraint_completeness")
+    completeness = completeness if isinstance(completeness, dict) else {}
+    counts = []
+    for key in ("unconstrained_endpoints", "unclocked_registers"):
+        block = completeness.get(key)
+        counts.append(block.get("count") if isinstance(block, dict) else None)
+    if completeness.get("status") != "complete" or counts != [0, 0]:
+        errors.append(
+            f"{where}: `constraint_completeness` is "
+            f"{completeness.get('status')!r} with {counts[0]} unconstrained "
+            f"endpoints and {counts[1]} unclocked registers"
+        )
+        constrained = False
+    deck = entry.get("deck")
+    deck = deck.get("name") if isinstance(deck, dict) else None
+    library = request["cell_library"]
+    if deck != f"{library}__{corner}":
+        errors.append(
+            f"{where}: `deck.name` is {deck!r}, not `{library}__{corner}`"
+        )
+    log = entry.get("engine_log")
+    returncode = log.get("returncode") if isinstance(log, dict) else None
+    if returncode is not None and returncode != 0:
+        errors.append(f"{where}: the engine exited {returncode}")
+    electrical = entry.get("electrical_checks")
+    parasitics = (electrical.get("parasitics_source")
+                  if isinstance(electrical, dict) else None)
+    if parasitics != source:
+        errors.append(
+            f"{where}: `electrical_checks.parasitics_source` is "
+            f"{parasitics!r}, expected {source!r} for the request's "
+            "interconnect treatment"
+        )
+    annotation = entry.get("spef_annotation")
+    annotation = annotation if isinstance(annotation, dict) else {}
+    annotated = annotation.get("design_nets_annotated")
+    total = annotation.get("design_nets_total")
+    if source == "spef" and (
+            annotation.get("annotation_complete") is not True
+            or not _number(annotated) or annotated != total):
+        errors.append(
+            f"{where}: SPEF annotation is incomplete: {annotated!r} of "
+            f"{total!r} design nets annotated"
+        )
+    setup = _result(entry, "setup", where, errors) and constrained
+    hold = _result(entry, "hold", where, errors) and constrained
+    nets = f" {annotated}/{total} nets" if _number(annotated) else ""
+    return ("ok" if setup else "MISSING", "ok" if hold else "MISSING", nets)
+
+
+def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
+               errors, rows):
+    request = _check_request(root, request_rel, errors)
+    report = _load(root, report_rel, errors)
+    if request is None or report is None or request["corners"] is None:
+        return None
+    corners = request["corners"]
+    if declared is not None:
+        if name == STANDALONE:
+            missing = [c for c in declared if c not in corners]
+            extra = [c for c in corners if c not in declared]
+            if missing or extra:
+                errors.append(
+                    f"{request_rel}: `pdk.corners` differs from the {DR} "
+                    f"corner table: missing {missing}, undeclared {extra}"
+                )
+        elif len(corners) != 1:
+            errors.append(
+                f"{request_rel}: the {name} run is the single-corner nominal "
+                f"run; `pdk.corners` declares {len(corners)}"
+            )
+        elif corners[0] not in declared:
+            errors.append(
+                f"{request_rel}: corner {corners[0]!r} is not in the {DR} "
+                "corner table"
+            )
+    for key, value in (budget or {}).items():
+        if not _same(request[key], value):
+            errors.append(
+                f"{request_rel}: `constraints.{key}` is {request[key]!r}, but "
+                f"DR-0008 sets it to {value!r}"
+            )
+
+    label = f"{report_rel}: {name} run"
+    def_path = report.get("def_path")
+    def_path = def_path.get("path") if isinstance(def_path, dict) else None
+    if request["def"] != DEF or def_path != DEF:
+        errors.append(
+            f"{label}: DEF path is {def_path!r} in the report and "
+            f"{request['def']!r} in the request, not the committed {DEF}"
+        )
+    provenance = report.get("provenance")
+    source = provenance.get("input") if isinstance(provenance, dict) else None
+    digest = source.get("content_hash") if isinstance(source, dict) else None
+    if def_hash is not None and digest != "sha256:" + def_hash:
+        errors.append(
+            f"{label}: `provenance.input.content_hash` {digest!r} does not "
+            f"identify the committed {DEF} (sha256:{def_hash})"
+        )
+    for key, request_key in (("hdl_toplevel", "toplevel"),
+                             ("geometry_source", "geometry_source")):
+        if report.get(key) != request[request_key]:
+            errors.append(
+                f"{label}: `{key}` is {report.get(key)!r} in the report and "
+                f"{request[request_key]!r} in the request"
+            )
+    if request["geometry_source"] != "routed":
+        errors.append(
+            f"{label}: `geometry_source` is {request['geometry_source']!r}, "
+            "not \"routed\""
+        )
+    if report.get("status") != "ok":
+        errors.append(f"{label}: report `status` is {report.get('status')!r}")
+
+    targets = report.get("clock_targets")
+    clocks = targets.get("clocks") if isinstance(targets, dict) else None
+    mode = report.get("clock_mode")
+    if clocks is None:
+        clock_text = (
+            f"{request['clock_port']} {request['clock_period_ns']} ns "
+            f"(request), {mode} clock"
+        )
+    else:
+        clock = (clocks[0] if isinstance(clocks, list) and len(clocks) == 1
+                 and isinstance(clocks[0], dict) else None)
+        if clock is None:
+            errors.append(
+                f"{label}: expected exactly one clock target, found {clocks!r}"
+            )
+            clock_text = "MISSING"
+        else:
+            port, period = clock.get("port"), clock.get("period_ns")
+            if port != request["clock_port"] or not _same(
+                    period, request["clock_period_ns"]):
+                errors.append(
+                    f"{label}: the report times {port!r} at {period!r} ns, "
+                    f"the request constrains {request['clock_port']!r} at "
+                    f"{request['clock_period_ns']!r} ns"
+                )
+            clock_text = f"{port} {period} ns, {mode} clock"
+    io = [request["input_delay_ns"], request["output_delay_ns"]]
+    io_text = "/".join(str(v) for v in io) + " ns"
+
+    spef_path = report.get("spef_path")
+    spef_path = spef_path.get("path") if isinstance(spef_path, dict) else None
+    if request["spef"] is None:
+        wire = [f"`{k}` {report.get(k)!r}" for k in
+                ("wire_load_model", "wire_load_mode")
+                if report.get(k) is not None]
+        if spef_path is not None or wire:
+            recorded = [f"spef_path {spef_path!r}"] + wire
+            errors.append(
+                f"{label}: the request has no `spef`, but the report records "
+                + " and ".join(recorded)
+            )
+        source, treatment = "none", "zero wire RC"
+    else:
+        if spef_path != request["spef"]:
+            errors.append(
+                f"{label}: report spef_path {spef_path!r} is not the "
+                f"request's `spef` {request['spef']!r}"
+            )
+        if not (root / request["spef"]).is_file():
+            errors.append(
+                f"{request['spef']}: the SPEF the request names is missing"
+            )
+        source = "spef"
+        treatment = f"SPEF {posixpath.basename(request['spef'])}"
+
+    entries = report.get("corners")
+    if not isinstance(entries, list):
+        errors.append(f"{label}: `corners` is not a list")
+        entries = []
+    by_corner = {}
+    for entry in entries:
+        corner = entry.get("corner") if isinstance(entry, dict) else None
+        by_corner.setdefault(corner, []).append(entry)
+    for corner, found in by_corner.items():
+        if len(found) > 1:
+            errors.append(
+                f"{label} corner {corner!r} appears {len(found)} times "
+                "(duplicate rows)"
+            )
+        if corner not in corners:
+            errors.append(
+                f"{label} corner {corner!r} is not declared by {request_rel}"
+            )
+    for corner in corners:
+        row = {"run": name, "corner": corner, "voltage": voltage(corner),
+               "clock": clock_text, "io in/out": io_text}
+        entry = by_corner.get(corner, [None])[0]
+        if entry is None:
+            errors.append(
+                f"{label} corner {corner!r} has no row in the report (missing)"
+            )
+            row.update(setup="MISSING", hold="MISSING",
+                       interconnect=treatment)
+        else:
+            setup, hold, nets = _check_corner(
+                entry, corner, request, source, label, errors)
+            row.update(setup=setup, hold=hold, interconnect=treatment + nets)
+        rows.append(row)
+
+    uncertainty = report.get("clock_uncertainty")
+    return {"request": request, "rel": report_rel,
+            "engine": (report.get("engine"), report.get("engine_version")),
+            "clock": (report.get("clock_mode"),
+                      uncertainty.get("applied") if isinstance(
+                          uncertainty, dict) else None)}
+
+
+def _print_table(rows):
+    cells = [COLUMNS] + [tuple(str(row[c]) for c in COLUMNS) for row in rows]
+    widths = [max(len(line[i]) for line in cells) for i in range(len(COLUMNS))]
+    for line in cells:
+        print("  ".join(c.ljust(w) for c, w in zip(line, widths)).rstrip())
+
+
+def check_sta_coverage(errors, root=None):
+    """The digital STA records cover DR-0008's corners and bind to the routed
+    implementation (issue #248). Appends one message per finding to
+    `errors`, prints the coverage table, and returns its rows. `root` is
+    injectable so tests run against scratch trees; the default is this
+    checkout."""
+    root = Path(root) if root is not None else ROOT
+    before = len(errors)
+    declared = _check_dr(root, errors)
+    if declared is not None and len(errors) == before:
+        print(
+            f"ok     {DR} (status {declared['status']}) declares "
+            f"{len(declared['corners'])} corners over "
+            f"{'/'.join(FAMILY)}: {', '.join(declared['corners'])}"
+        )
+    before = len(errors)
+    hashes = _check_pairing(root, errors)
+    runs = []
+    clean = []
+    rows = []
+    for name, request_rel, report_rel in RUNS:
+        run_rows = []
+        run_before = len(errors)
+        runs.append(_check_run(root, name, request_rel, report_rel,
+                               declared["corners"] if declared else None,
+                               declared["budget"] if declared else {},
+                               hashes.get(DEF), errors, run_rows))
+        clean.append(len(errors) == run_before)
+        rows.extend(run_rows)
+    first = runs[0]["request"] if runs[0] else None
+    run_before = len(errors)
+    if first is not None:
+        _check_netlist_selection(root, first["toplevel"], errors)
+    netlist_clean = len(errors) == run_before
+    if len(errors) == before and first is not None:
+        print(
+            f"ok     both reports analysed {DEF} (sha256:{hashes.get(DEF)}); "
+            f"{ASBUILT_V} (sha256:{hashes.get(ASBUILT_V)}) is the pairing "
+            f"{STA_README} documents and the netlist {ASBUILT_REQUEST} selects"
+        )
+
+    second = runs[1]["request"] if runs[1] else None
+    run_before = len(errors)
+    if first is not None and second is not None:
+        shared = [(f"constraints.{key}", key) for key in CONSTRAINTS] + [
+            ("def", "def"), ("hdl_toplevel", "toplevel"),
+            ("geometry_source", "geometry_source"),
+            ("pdk.cell_library", "cell_library"),
+        ]
+        for field, key in shared:
+            if first[key] != second[key]:
+                errors.append(
+                    f"{RUNS[1][1]}: `{field}` is {second[key]!r}; the "
+                    f"standalone request has {first[key]!r}"
+                )
+        if runs[0]["engine"] != runs[1]["engine"]:
+            errors.append(
+                f"{RUNS[1][2]}: engine is {runs[1]['engine'][0]!r} "
+                f"{runs[1]['engine'][1]!r}; the standalone report has "
+                f"{runs[0]['engine'][0]!r} {runs[0]['engine'][1]!r}"
+            )
+        if runs[0]["clock"] != runs[1]["clock"]:
+            errors.append(
+                f"{RUNS[1][2]}: clock is {runs[1]['clock'][0]!r} with "
+                f"clock_uncertainty.applied {runs[1]['clock'][1]!r}; the "
+                f"standalone report has {runs[0]['clock'][0]!r} with "
+                f"{runs[0]['clock'][1]!r}"
+            )
+    shared_clean = len(errors) == run_before
+
+    for (name, request_rel, report_rel), run_clean in zip(RUNS, clean):
+        run_rows = [r for r in rows if r["run"] == name]
+        print()
+        print(f"{name} run: request {request_rel}, report {report_rel}")
+        _print_table(run_rows)
+        covered = [r for r in run_rows
+                   if r["setup"] == "ok" and r["hold"] == "ok"]
+        complete = run_rows and len(covered) == len(run_rows)
+        if complete and run_clean and shared_clean and netlist_clean:
+            treatment = run_rows[0]["interconnect"]
+            note = (", supplemental nominal data" if name == SPEF_SDF else "")
+            print(f"ok     {name} run: {len(covered)}/{len(run_rows)} corners "
+                  f"with setup and hold coverage, {treatment}{note}")
+    return rows
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if len(argv) > 1:
+        print("usage: scripts/check_decoder_sta_coverage.py [root]",
+              file=sys.stderr)
+        return 2
+    errors = []
+    check_sta_coverage(errors, root=argv[0] if argv else None)
+    for err in errors:
+        print(f"FAIL   {err}", file=sys.stderr)
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

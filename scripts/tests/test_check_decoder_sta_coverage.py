@@ -1,0 +1,587 @@
+#!/usr/bin/env python3
+"""Unit and regression tests for scripts/check_decoder_sta_coverage.py.
+
+The fixtures are scratch copies of the committed inputs (the DR-0008
+record, both STA requests and reports, the STA README, the routed DEF, the
+as-built netlist and the functional request that selects it), copied into a
+tmp root and mutated per case. They cover the four things the check exists
+to catch: a missing required result (a hold result removed from one corner;
+the nominal SPEF/SDF row must not fill a standalone gap), a duplicate row,
+inconsistent assumptions (corner list against DR-0008, budget, clock,
+interconnect treatment, engine) and a different implementation identity
+(the DEF digest, and an as-built netlist substituted with one that declares
+the same top-level module). The regression test runs the check against the
+committed tree, which is how `scripts/check_ci.py` TESTS gates the real
+records on every offline run.
+
+The end-to-end cases run the script as a real subprocess with the tmp root
+as its argument, so the exit-code and stderr paths are exercised. No klt
+install, PDK and no network involved.
+
+Verify with `python3 -m unittest scripts.tests.test_check_decoder_sta_coverage`
+from the repo root (or let `python3 scripts/check_ci.py` run it as part of
+TESTS).
+"""
+
+import contextlib
+import hashlib
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+
+from scripts import check_decoder_sta_coverage as cov
+
+SCRIPT = ROOT / "scripts" / "check_decoder_sta_coverage.py"
+
+DR = "spec/decision-records/0008-digital-io-timing-budget.md"
+STA_README = "verification/sta/README.md"
+DEF = "layout/pnr/dac_digital.def"
+ASBUILT_V = "layout/pnr/dac_digital.asbuilt.v"
+ASBUILT_REQUEST = "verification/functional/dac_digital.asbuilt.request.json"
+REQUEST = "verification/sta/request.json"
+SDF_REQUEST = "verification/sta/sdf.request.json"
+REPORT = "verification/sta/dac_digital.report.json"
+SDF_REPORT = "verification/sta/dac_digital.sdf.report.json"
+CORNERS = [
+    "tt_025C_3v30",
+    "ss_n40C_3v00",
+    "ss_125C_3v00",
+    "ff_n40C_3v60",
+    "ff_125C_3v60",
+]
+SUBSTITUTED_NETLIST = """module dac_digital (clk, din, t_q, b_q);
+  input clk;
+  input [9:0] din;
+  output [62:0] t_q;
+  output [3:0] b_q;
+  assign b_q = din[3:0];
+  assign t_q = {63{1'b0}};
+endmodule
+"""
+
+
+def run_check(root):
+    errors = []
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        rows = cov.check_sta_coverage(errors, root=root)
+    return errors, rows, out.getvalue()
+
+
+def edit_json(root, rel, mutate):
+    path = root / rel
+    doc = json.loads(path.read_text())
+    mutate(doc)
+    path.write_text(json.dumps(doc, indent=2) + "\n")
+
+
+def corner_of(doc, corner):
+    return next(c for c in doc["corners"] if c["corner"] == corner)
+
+
+class ScratchTree(unittest.TestCase):
+    """A scratch copy of every input the check reads."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="check-decoder-sta-coverage-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        for rel in cov.INPUTS:
+            dst = self.tmp / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, dst)
+
+
+class CommittedTree(unittest.TestCase):
+    """The committed records pass; the table shows what each row rests on."""
+
+    def test_committed_tree_passes(self):
+        errors, rows, out = run_check(ROOT)
+        self.assertEqual(errors, [])
+        self.assertIn("ok     standalone run: 5/5 corners", out)
+        self.assertIn("ok     spef/sdf run: 1/1 corners", out)
+        self.assertEqual([r["corner"] for r in rows],
+                         CORNERS + ["tt_025C_3v30"])
+        self.assertEqual([r["run"] for r in rows],
+                         ["standalone"] * 5 + ["spef/sdf"])
+        for row in rows:
+            self.assertEqual((row["setup"], row["hold"]), ("ok", "ok"), row)
+            self.assertEqual(row["io in/out"], "3.0/3.0 ns", row)
+        self.assertEqual(
+            {r["clock"] for r in rows[:5]},
+            {"clk 10.0 ns (request), ideal clock"},
+        )
+        self.assertEqual(rows[5]["clock"], "clk 10.0 ns, ideal clock")
+
+    def test_standalone_rows_show_voltage_and_zero_wire_rc(self):
+        _, rows, _ = run_check(ROOT)
+        voltages = {r["corner"]: r["voltage"] for r in rows[:5]}
+        self.assertEqual(
+            voltages,
+            {
+                "tt_025C_3v30": "3.30 V",
+                "ss_n40C_3v00": "3.00 V",
+                "ss_125C_3v00": "3.00 V",
+                "ff_n40C_3v60": "3.60 V",
+                "ff_125C_3v60": "3.60 V",
+            },
+        )
+        self.assertEqual({r["interconnect"] for r in rows[:5]},
+                         {"zero wire RC"})
+
+    def test_spef_sdf_row_is_shown_as_its_own_run(self):
+        errors, rows, out = run_check(ROOT)
+        row = rows[5]
+        self.assertEqual(row["run"], "spef/sdf")
+        self.assertIn("SPEF dac_digital.spef", row["interconnect"])
+        self.assertIn("182/182", row["interconnect"])
+        self.assertIn(SDF_REPORT, out)
+        self.assertIn("supplemental", out)
+        self.assertEqual(errors, [])
+
+
+class MissingResults(ScratchTree):
+    def test_missing_hold_result_fails_naming_the_corner(self):
+        def drop_hold(doc):
+            entry = corner_of(doc, "ss_125C_3v00")
+            del entry["worst_hold_slack_ns"]
+            del entry["worst_hold_path"]
+
+        edit_json(self.tmp, REPORT, drop_hold)
+        errors, rows, _ = run_check(self.tmp)
+        self.assertTrue(errors)
+        self.assertTrue(
+            all("'ss_125C_3v00'" in e and "hold" in e for e in errors), errors
+        )
+        self.assertIn(REPORT, errors[0])
+        row = next(r for r in rows if r["corner"] == "ss_125C_3v00")
+        self.assertEqual((row["setup"], row["hold"]), ("ok", "MISSING"))
+        self.assertEqual(
+            [(r["corner"], r["hold"]) for r in rows if r["hold"] != "ok"],
+            [("ss_125C_3v00", "MISSING")],
+        )
+
+    def test_missing_setup_result_fails_naming_the_corner(self):
+        def drop_setup(doc):
+            entry = corner_of(doc, "ff_n40C_3v60")
+            entry["worst_slack_ns"] = None
+            entry["worst_setup_path"] = None
+
+        edit_json(self.tmp, REPORT, drop_setup)
+        errors, rows, _ = run_check(self.tmp)
+        self.assertTrue(errors)
+        self.assertTrue(
+            all("'ff_n40C_3v60'" in e and "setup" in e for e in errors), errors
+        )
+        row = next(r for r in rows if r["corner"] == "ff_n40C_3v60")
+        self.assertEqual((row["setup"], row["hold"]), ("MISSING", "ok"))
+
+    def test_spef_sdf_row_cannot_fill_a_standalone_gap(self):
+        def drop_corner(doc):
+            doc["corners"] = [
+                c for c in doc["corners"] if c["corner"] != "tt_025C_3v30"
+            ]
+
+        edit_json(self.tmp, REPORT, drop_corner)
+        errors, rows, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(
+            f"{REPORT}: standalone run corner 'tt_025C_3v30'", errors[0])
+        self.assertIn("missing", errors[0])
+        standalone = [r for r in rows if r["run"] == "standalone"]
+        spef = [r for r in rows if r["run"] == "spef/sdf"]
+        first = standalone[0]
+        self.assertEqual(
+            (first["corner"], first["setup"], first["hold"]),
+            ("tt_025C_3v30", "MISSING", "MISSING"))
+        self.assertEqual([(r["corner"], r["setup"], r["hold"]) for r in spef],
+                         [("tt_025C_3v30", "ok", "ok")])
+
+    def test_missing_corner_in_the_request_fails_against_dr0008(self):
+        edit_json(self.tmp, REQUEST, lambda d: d["pdk"]["corners"].pop(3))
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn(REQUEST, errors[0])
+        self.assertIn(DR, errors[0])
+        self.assertIn("missing ['ff_n40C_3v60']", errors[0])
+        self.assertIn("undeclared []", errors[0])
+        self.assertIn(REPORT, errors[1])
+        self.assertIn("'ff_n40C_3v60'", errors[1])
+        self.assertIn("not declared", errors[1])
+
+    def test_undeclared_corner_in_the_request_fails_against_dr0008(self):
+        def add_low_supply(doc):
+            doc["pdk"]["corners"].append("ss_125C_1v62")
+
+        edit_json(self.tmp, REQUEST, add_low_supply)
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn(REQUEST, errors[0])
+        self.assertIn("missing []", errors[0])
+        self.assertIn("undeclared ['ss_125C_1v62']", errors[0])
+        self.assertIn(REPORT, errors[1])
+        self.assertIn("'ss_125C_1v62'", errors[1])
+        self.assertIn("missing", errors[1])
+
+    def test_duplicate_corner_row_fails(self):
+        def duplicate(doc):
+            doc["corners"].append(dict(corner_of(doc, "ss_n40C_3v00")))
+
+        edit_json(self.tmp, REPORT, duplicate)
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(REPORT, errors[0])
+        self.assertIn("'ss_n40C_3v00'", errors[0])
+        self.assertIn("2 times", errors[0])
+        self.assertIn("duplicate", errors[0])
+
+
+class InconsistentAssumptions(ScratchTree):
+    def test_unconstrained_sentinel_row_is_not_coverage(self):
+        def unconstrain(doc):
+            entry = corner_of(doc, "ss_n40C_3v00")
+            entry["timing_status"] = "unconstrained"
+            entry["worst_hold_slack_ns"] = 1e39
+            entry["constraint_completeness"]["unconstrained_endpoints"] = {
+                "status": "ok", "count": 67, "sample": [], "truncated": False,
+                "reason": None,
+            }
+
+        edit_json(self.tmp, REPORT, unconstrain)
+        errors, rows, _ = run_check(self.tmp)
+        self.assertTrue(errors)
+        self.assertTrue(all("'ss_n40C_3v00'" in e for e in errors), errors)
+        joined = "\n".join(errors)
+        self.assertIn("sentinel", joined)
+        self.assertIn("'unconstrained'", joined)
+        self.assertIn("67 unconstrained endpoints", joined)
+        row = next(r for r in rows if r["corner"] == "ss_n40C_3v00")
+        self.assertEqual((row["setup"], row["hold"]), ("MISSING", "MISSING"))
+
+    def test_request_budget_must_match_dr0008(self):
+        def retime(doc):
+            doc["constraints"]["clock_period_ns"] = 8.0
+
+        edit_json(self.tmp, SDF_REQUEST, retime)
+        errors, _, _ = run_check(self.tmp)
+        self.assertTrue(any(
+            "`constraints.clock_period_ns` is 8.0, but DR-0008 sets it to 10.0"
+            in e for e in errors), errors)
+        self.assertTrue(any(
+            "the standalone request has 10.0" in e for e in errors), errors)
+
+    def test_report_clock_must_match_its_request(self):
+        def retime(doc):
+            doc["clock_targets"] = {
+                "clocks": [{"port": "clk", "period_ns": 8.0}],
+                "clock_groups": [],
+            }
+
+        edit_json(self.tmp, REPORT, retime)
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(REPORT, errors[0])
+        self.assertIn("8.0", errors[0])
+        self.assertIn("10.0", errors[0])
+
+    def test_clock_omitted_by_a_report_comes_from_its_request(self):
+        # The layout-pin standalone report records no `clock_targets`; the
+        # request is the source of the clock assumption, shown as such.
+        errors, rows, _ = run_check(self.tmp)
+        self.assertEqual(errors, [])
+        self.assertNotIn("clock_targets", json.loads(
+            (self.tmp / REPORT).read_text()))
+        self.assertEqual(rows[0]["clock"],
+                         "clk 10.0 ns (request), ideal clock")
+        self.assertNotIn("(request)", rows[5]["clock"])
+
+    def test_run_level_finding_suppresses_the_run_ok_line(self):
+        def retime(doc):
+            doc["clock_targets"] = {"clocks": [
+                {"port": "clk", "period_ns": 8.0}]}
+
+        edit_json(self.tmp, REPORT, retime)
+        _, _, out = run_check(self.tmp)
+        self.assertNotIn("ok     standalone run", out)
+        self.assertIn("ok     spef/sdf run: 1/1 corners", out)
+
+    def test_standalone_interconnect_must_be_zero_wire_rc(self):
+        def estimate(doc):
+            for entry in doc["corners"]:
+                entry["electrical_checks"]["parasitics_source"] = "estimate"
+            doc["wire_load_mode"] = "top"
+
+        edit_json(self.tmp, REPORT, estimate)
+        errors, rows, _ = run_check(self.tmp)
+        self.assertTrue(errors)
+        self.assertTrue(all(REPORT in e for e in errors), errors)
+        self.assertTrue(any("wire_load_mode" in e for e in errors), errors)
+        self.assertTrue(any("'estimate'" in e and "expected 'none'" in e
+                            for e in errors), errors)
+        self.assertEqual({r["interconnect"] for r in rows[:5]},
+                         {"zero wire RC"})
+
+    def test_spef_sdf_interconnect_must_match_its_request(self):
+        def drop_spef(doc):
+            doc["spef_path"] = None
+            corner = doc["corners"][0]
+            corner["electrical_checks"]["parasitics_source"] = "none"
+
+        edit_json(self.tmp, SDF_REPORT, drop_spef)
+        errors, _, _ = run_check(self.tmp)
+        self.assertTrue(errors)
+        self.assertTrue(all(SDF_REPORT in e for e in errors), errors)
+        self.assertTrue(any("dac_digital.spef" in e for e in errors), errors)
+
+    def test_missing_spef_file_fails(self):
+        (self.tmp / "verification/sta/dac_digital.spef").unlink()
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("verification/sta/dac_digital.spef", errors[0])
+        self.assertIn("missing", errors[0])
+
+    def test_runs_must_share_the_engine_and_the_budget(self):
+        def reversion(doc):
+            doc["engine_version"] = "25Q1-0000-g000000000"
+
+        def retime(doc):
+            doc["constraints"]["input_delay_ns"] = 2.5
+
+        edit_json(self.tmp, SDF_REPORT, reversion)
+        edit_json(self.tmp, SDF_REQUEST, retime)
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 3, errors)
+        self.assertTrue(any(
+            SDF_REPORT in e and "25Q1-0000-g000000000" in e
+            and "26Q3-1510-g6cb3f2b704" in e for e in errors), errors)
+        self.assertTrue(any(
+            SDF_REQUEST in e and "`constraints.input_delay_ns` is 2.5" in e
+            and "standalone request has 3.0" in e for e in errors), errors)
+        self.assertTrue(any(
+            SDF_REQUEST in e and "but DR-0008 sets it to 3.0" in e
+            for e in errors), errors)
+
+    def test_deck_must_be_the_corner_library(self):
+        def swap_deck(doc):
+            corner_of(doc, "ss_125C_3v00")["deck"]["name"] = (
+                "gf180mcu_fd_sc_mcu7t5v0__ss_n40C_3v00")
+
+        edit_json(self.tmp, REPORT, swap_deck)
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("'ss_125C_3v00'", errors[0])
+        self.assertIn("gf180mcu_fd_sc_mcu7t5v0__ss_125C_3v00", errors[0])
+        self.assertIn("gf180mcu_fd_sc_mcu7t5v0__ss_n40C_3v00", errors[0])
+
+    def test_spef_sdf_request_must_stay_single_corner(self):
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d["pdk"].__setitem__(
+            "corners", list(CORNERS)))
+        errors, _, _ = run_check(self.tmp)
+        self.assertTrue(any(
+            SDF_REQUEST in e and "single-corner" in e for e in errors), errors)
+
+    def test_dr_without_a_corner_table_fails_loudly(self):
+        path = self.tmp / DR
+        path.write_text("\n".join(
+            line for line in path.read_text().splitlines()
+            if not line.startswith("| corner |")))
+        errors, rows, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(DR, errors[0])
+        self.assertIn("no `| corner | ...` table", errors[0])
+        self.assertEqual(len(rows), 6)
+
+    def test_dr_without_budget_rows_fails_loudly(self):
+        path = self.tmp / DR
+        text = path.read_text()
+        path.write_text("".join(
+            line for line in text.splitlines(keepends=True)
+            if not line.startswith("| clock period |")))
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(DR, errors[0])
+        self.assertIn("`clock_period_ns`", errors[0])
+        self.assertNotIn("`input_delay_ns`", errors[0])
+
+    def test_dr_table_corner_outside_the_3v3_family_fails(self):
+        path = self.tmp / DR
+        path.write_text(path.read_text().replace(
+            "| `ff_125C_3v60` |", "| `ss_125C_1v62` |"))
+        errors, _, _ = run_check(self.tmp)
+        self.assertTrue(any(
+            DR in e and "'ss_125C_1v62'" in e and "3.3 V" in e
+            for e in errors), errors)
+
+
+ASBUILT_HEX = (
+    "bb51f8880448be28aebd37eece82494295dcaf61ea231ba3012f6db8bb1ffa4b")
+
+
+class ImplementationIdentity(ScratchTree):
+    def test_substituted_asbuilt_netlist_with_same_toplevel_fails(self):
+        (self.tmp / ASBUILT_V).write_text(SUBSTITUTED_NETLIST)
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(ASBUILT_V, errors[0])
+        self.assertIn(STA_README, errors[0])
+        got = hashlib.sha256(SUBSTITUTED_NETLIST.encode()).hexdigest()
+        self.assertIn(f"sha256:{got}", errors[0])
+        self.assertIn(f"sha256:{ASBUILT_HEX}", errors[0])
+
+    def test_functional_request_selecting_another_netlist_fails(self):
+        other = self.tmp / "layout/pnr/dac_digital.other.v"
+        other.write_text(SUBSTITUTED_NETLIST)
+
+        def swap(doc):
+            doc["sources"][2] = "../../layout/pnr/dac_digital.other.v"
+
+        edit_json(self.tmp, ASBUILT_REQUEST, swap)
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(ASBUILT_REQUEST, errors[0])
+        self.assertIn(ASBUILT_V, errors[0])
+        self.assertIn("0 times", errors[0])
+
+    def test_functional_request_toplevel_must_match_sta(self):
+        edit_json(self.tmp, ASBUILT_REQUEST, lambda d: d.__setitem__(
+            "hdl_toplevel", "thermo_decoder"))
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(ASBUILT_REQUEST, errors[0])
+        self.assertIn("'thermo_decoder'", errors[0])
+        self.assertIn("'dac_digital'", errors[0])
+
+    def test_report_digest_must_identify_the_committed_def(self):
+        def zero(doc):
+            doc["provenance"]["input"]["content_hash"] = "sha256:" + "0" * 64
+
+        for rel in (REPORT, SDF_REPORT):
+            edit_json(self.tmp, rel, zero)
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 2, errors)
+        for rel, err in zip((REPORT, SDF_REPORT), errors):
+            self.assertIn(rel, err)
+            self.assertIn(DEF, err)
+            self.assertIn("sha256:36ea425f", err)
+            self.assertIn("sha256:" + "0" * 64, err)
+
+    def test_report_def_path_must_be_the_committed_def(self):
+        def move(doc):
+            doc["def_path"]["path"] = "layout/pnr/other.def"
+
+        edit_json(self.tmp, SDF_REPORT, move)
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(SDF_REPORT, errors[0])
+        self.assertIn("'layout/pnr/other.def'", errors[0])
+        self.assertIn(DEF, errors[0])
+
+    def test_drifted_def_fails_against_the_readme_pairing(self):
+        with (self.tmp / DEF).open("ab") as fh:
+            fh.write(b"# end\n")
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 3, errors)
+        self.assertIn(DEF, errors[0])
+        self.assertIn(STA_README, errors[0])
+        self.assertTrue(all(REPORT in e or SDF_REPORT in e
+                            for e in errors[1:]), errors)
+
+    def test_readme_pairing_that_cannot_be_read_fails_loudly(self):
+        path = self.tmp / STA_README
+        path.write_text(path.read_text().replace(
+            f"`{ASBUILT_HEX}`", "`undigested`"))
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(STA_README, errors[0])
+        self.assertIn("`dac_digital.asbuilt.v`", errors[0])
+
+    def test_asbuilt_module_name_must_match_sta_toplevel(self):
+        (self.tmp / ASBUILT_V).write_text(SUBSTITUTED_NETLIST.replace(
+            "module dac_digital", "module dac_digital_x"))
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn(ASBUILT_V, errors[0])
+        self.assertIn("'dac_digital_x'", errors[1])
+
+
+class ScriptEndToEnd(unittest.TestCase):
+    """The script as a real subprocess: exit codes and output wording."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="check-decoder-sta-coverage-"))
+        self.addCleanup(shutil.rmtree, self.tmp)
+        for rel in cov.INPUTS:
+            dst = self.tmp / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / rel, dst)
+
+    def run_script(self, root):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), str(root)],
+            capture_output=True,
+            text=True,
+        )
+
+    def test_committed_tree_exits_zero_printing_the_table(self):
+        r = subprocess.run(
+            [sys.executable, str(SCRIPT)], cwd=ROOT, capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "")
+        flat = " ".join(r.stdout.split())
+        for needle in (
+            ("standalone tt_025C_3v30 3.30 V ok ok clk 10.0 ns (request), "
+             "ideal clock 3.0/3.0 ns zero wire RC"),
+            ("spef/sdf tt_025C_3v30 3.30 V ok ok clk 10.0 ns, ideal clock "
+             "3.0/3.0 ns SPEF dac_digital.spef 182/182 nets"),
+        ):
+            self.assertIn(needle, flat)
+        self.assertIn("ok     standalone run: 5/5 corners", r.stdout)
+        self.assertIn("ok     spef/sdf run: 1/1 corners", r.stdout)
+
+    def test_scratch_copy_exits_zero(self):
+        r = self.run_script(self.tmp)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stderr, "")
+
+    def test_missing_hold_result_exits_one_naming_the_corner(self):
+        def drop(doc):
+            corner_of(doc, "ff_125C_3v60")["worst_hold_slack_ns"] = None
+
+        edit_json(self.tmp, REPORT, drop)
+        r = self.run_script(self.tmp)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("FAIL", r.stderr)
+        self.assertIn(
+            f"{REPORT}: standalone run corner 'ff_125C_3v60'", r.stderr)
+        self.assertIn("no hold result", r.stderr)
+        self.assertNotIn("ok     standalone run", r.stdout)
+        self.assertIn("ok     spef/sdf run: 1/1 corners", r.stdout)
+
+    def test_substituted_netlist_exits_one_naming_the_artifact(self):
+        (self.tmp / ASBUILT_V).write_text(SUBSTITUTED_NETLIST)
+        r = self.run_script(self.tmp)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("FAIL", r.stderr)
+        self.assertIn(ASBUILT_V, r.stderr)
+        self.assertIn("dac_digital.asbuilt.v", r.stderr)
+
+    def test_usage_error_exits_two(self):
+        r = subprocess.run(
+            [sys.executable, str(SCRIPT), "a", "b"], capture_output=True,
+            text=True,
+        )
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("usage:", r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
