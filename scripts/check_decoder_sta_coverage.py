@@ -858,6 +858,16 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
     request = _check_request(root, name, request_rel, budget, errors)
     report = _load(root, report_rel, errors)
     if request is None or report is None:
+        # An unreadable input never erases the expected rows: the table still
+        # lists every corner the run must cover, each MISSING.
+        expected = (declared if name == STANDALONE and declared else
+                    [NOMINAL_CORNER] if name == SPEF_SDF else [])
+        for corner in dict.fromkeys(expected):
+            rows.append({"run": name, "corner": corner, "voltage": voltage(corner),
+                         "setup": "MISSING", "hold": "MISSING",
+                         "clock": "MISSING", "io in/out": "MISSING",
+                         "interconnect": ("zero wire RC" if name == STANDALONE
+                                          else "MISSING")})
         return None
     label = f"{report_rel}: {name} run"
     _check_false_paths(report.get("false_path_from"), label,
@@ -998,6 +1008,7 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
                 f"corner table: missing {missing}, undeclared {extra}"
             )
     if name == SPEF_SDF:
+        required_corners = [NOMINAL_CORNER]
         if requested_corners != [NOMINAL_CORNER]:
             errors.append(
                 f"{request_rel}: the {name} run requires the single-corner "
@@ -1165,6 +1176,15 @@ def check_sta_coverage(errors, root=None):
                 f"`deck.content_hash` is {supplemental_deck}, but "
                 f"{RUNS[0][2]} records {standalone_deck}"
             )
+    shared_clean = (declaration_clean and pairing_clean and netlist_clean
+                    and all(run["engine_matches_route"]
+                            for run in runs if run is not None)
+                    and len(errors) == run_before)
+    if not (pairing_clean and netlist_clean):
+        # The implementation binding failed: no row may claim coverage of it.
+        for row in rows:
+            if row["setup"] == "ok" or row["hold"] == "ok":
+                row.update(setup="UNBOUND", hold="UNBOUND")
     owners = {}
     for index, run in enumerate(runs):
         if run is None:
@@ -1178,12 +1198,11 @@ def check_sta_coverage(errors, root=None):
                 f"`deck.content_hash` {deck_hash} is attributed to distinct "
                 f"corners {named}; each corner needs its own library deck"
             )
-    engine_basis_clean = all(
-        run["engine_matches_route"] for run in runs if run is not None
-    )
-    shared_clean = (declaration_clean and pairing_clean and netlist_clean
-                    and engine_basis_clean
-                    and len(errors) == run_before)
+            for row in rows:
+                if (row["corner"] in by_corner
+                        and RUNS[[r[0] for r in RUNS].index(row["run"])][2]
+                        == by_corner[row["corner"]]):
+                    row.update(setup="CONFLICT", hold="CONFLICT")
     _check_distinct_invocations(rows, errors)
 
     for (name, request_rel, report_rel), run_clean in zip(RUNS, clean):

@@ -1364,6 +1364,56 @@ class EvidenceIdentity(ScratchTree):
                 self.assertNotIn("ok     spef/sdf run:", out)
 
 
+class RenderedEvidence(ScratchTree):
+    """A failed binding or unreadable input is visible in the table rows."""
+
+    def test_deck_conflict_marks_the_affected_rows_only(self):
+        digest = corner_of(json.loads((self.tmp / REPORT).read_text()),
+                           "ss_125C_3v00")["deck"]["content_hash"]
+        edit_json(self.tmp, REPORT, lambda d: corner_of(
+            d, "ff_125C_3v60")["deck"].update(content_hash=digest))
+        errors, rows, out = run_check(self.tmp)
+        self.assertTrue(errors)
+        bad = {r["corner"] for r in rows
+               if r["run"] == "standalone" and r["setup"] == "CONFLICT"}
+        self.assertEqual(bad, {"ss_125C_3v00", "ff_125C_3v60"})
+        others = [r for r in rows if r["corner"] not in bad]
+        self.assertTrue(all((r["setup"], r["hold"]) == ("ok", "ok")
+                            for r in others))
+        self.assertIn("ok     spef/sdf run: 1/1", out)
+
+    def test_failed_netlist_binding_is_visible_in_every_row(self):
+        (self.tmp / cov.ASBUILT_V).write_text(SUBSTITUTED_NETLIST)
+        errors, rows, _ = run_check(self.tmp)
+        self.assertTrue(errors)
+        self.assertEqual(len(rows), 6)
+        self.assertTrue(all(r["setup"] == r["hold"] == "UNBOUND" for r in rows),
+                        rows)
+
+    def test_unreadable_inputs_keep_the_expected_rows(self):
+        for rel, run, count in ((REQUEST, "standalone", 5),
+                                (REPORT, "standalone", 5),
+                                (SDF_REQUEST, "spef/sdf", 1),
+                                (SDF_REPORT, "spef/sdf", 1)):
+            with self.subTest(missing=rel):
+                (self.tmp / rel).rename(self.tmp / (rel + ".gone"))
+                errors, rows, _ = run_check(self.tmp)
+                (self.tmp / (rel + ".gone")).rename(self.tmp / rel)
+                self.assertTrue(any(rel in e for e in errors), errors)
+                mine = [r for r in rows if r["run"] == run]
+                self.assertEqual(len(mine), count)
+                self.assertTrue(all(r["setup"] == r["hold"] == "MISSING"
+                                    for r in mine))
+
+    def test_emptied_supplemental_corner_list_keeps_the_nominal_row(self):
+        edit_json(self.tmp, SDF_REPORT, lambda d: d.update(corners=[]))
+        errors, rows, _ = run_check(self.tmp)
+        self.assertTrue(errors)
+        row = next(r for r in rows if r["run"] == "spef/sdf")
+        self.assertEqual((row["corner"], row["setup"], row["hold"]),
+                         ("tt_025C_3v30", "MISSING", "MISSING"))
+
+
 class ImplementationIdentity(ScratchTree):
     def test_corner_selectors_are_mutually_exclusive(self):
         for rel, scalar in ((REQUEST, CORNERS[0]), (SDF_REQUEST, CORNERS[2])):
