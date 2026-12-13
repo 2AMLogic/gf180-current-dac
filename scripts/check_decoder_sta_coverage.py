@@ -427,6 +427,12 @@ def _check_corner(root, entry, corner, request, source, label, errors):
             f"found {deck_hash!r}"
         )
         deck_hash = None
+    skew = entry.get("clock_skew_ns")
+    if not _same(skew, 0):
+        errors.append(
+            f"{where}: `clock_skew_ns` is {skew!r}, not the 0 ns of the "
+            f"ideal clock basis {STA_README} documents"
+        )
     log = entry.get("engine_log")
     log = log if isinstance(log, dict) else {}
     outcome, returncode = log.get("outcome"), log.get("returncode")
@@ -663,6 +669,7 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
                 f"{label} corner {corner!r} is not declared by {request_rel}"
             )
     nominal_deck_hash = None
+    deck_hashes = {}
     for corner in corners:
         row = {"run": name, "corner": corner, "voltage": voltage(corner),
                "clock": clock_text, "io in/out": io_text}
@@ -678,12 +685,15 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
                 root, entry, corner, request, source, label, errors)
             if corner == NOMINAL_CORNER:
                 nominal_deck_hash = deck_hash
+            if deck_hash is not None:
+                deck_hashes[corner] = deck_hash
             row.update(setup=setup, hold=hold, interconnect=treatment + nets)
         rows.append(row)
 
     return {"request": request, "rel": report_rel,
             "engine": (report.get("engine"), report.get("engine_version")),
-            "nominal_deck_hash": nominal_deck_hash}
+            "nominal_deck_hash": nominal_deck_hash,
+            "deck_hashes": deck_hashes}
 
 
 def _print_table(rows):
@@ -750,6 +760,15 @@ def check_sta_coverage(errors, root=None):
                     f"{RUNS[1][1]}: `{field}` is {second[key]!r}; the "
                     f"standalone request has {first[key]!r}"
                 )
+        for index in (0, 1):
+            engine, version = runs[index]["engine"]
+            if (not isinstance(engine, str) or not engine
+                    or not isinstance(version, str) or not version):
+                errors.append(
+                    f"{RUNS[index][2]}: the report must identify its engine "
+                    f"and build; `engine` is {engine!r} and `engine_version` "
+                    f"is {version!r}"
+                )
         if runs[0]["engine"] != runs[1]["engine"]:
             errors.append(
                 f"{RUNS[1][2]}: engine is {runs[1]['engine'][0]!r} "
@@ -764,6 +783,19 @@ def check_sta_coverage(errors, root=None):
                 f"{RUNS[1][2]}: nominal corner {NOMINAL_CORNER!r} "
                 f"`deck.content_hash` is {supplemental_deck}, but "
                 f"{RUNS[0][2]} records {standalone_deck}"
+            )
+    owners = {}
+    for index, run in enumerate(runs):
+        if run is None:
+            continue
+        for corner, deck_hash in run["deck_hashes"].items():
+            owners.setdefault(deck_hash, {}).setdefault(corner, RUNS[index][2])
+    for deck_hash, by_corner in owners.items():
+        if len(by_corner) > 1:
+            named = ", ".join(f"{c!r} ({r})" for c, r in by_corner.items())
+            errors.append(
+                f"`deck.content_hash` {deck_hash} is attributed to distinct "
+                f"corners {named}; each corner needs its own library deck"
             )
     shared_clean = (declaration_clean and pairing_clean and netlist_clean
                     and len(errors) == run_before)

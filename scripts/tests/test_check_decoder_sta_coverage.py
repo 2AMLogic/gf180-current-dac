@@ -750,6 +750,48 @@ ASBUILT_HEX = (
     "bb51f8880448be28aebd37eece82494295dcaf61ea231ba3012f6db8bb1ffa4b")
 
 
+class EvidenceIdentity(ScratchTree):
+    def test_one_deck_digest_under_two_corners_fails(self):
+        nominal = json.loads((self.tmp / REPORT).read_text())
+        digest = corner_of(nominal, "tt_025C_3v30")["deck"]["content_hash"]
+        edit_json(self.tmp, REPORT, lambda d: corner_of(
+            d, "ss_125C_3v00")["deck"].update(content_hash=digest))
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(
+            digest in e and "tt_025C_3v30" in e and "ss_125C_3v00" in e
+            for e in errors), errors)
+        self.assertNotIn("ok     standalone run:", out)
+
+    def test_nominal_digest_shared_across_runs_is_allowed(self):
+        errors, _, _ = run_check(self.tmp)
+        self.assertEqual(errors, [])
+
+    def test_recorded_skew_is_not_an_ideal_clock(self):
+        for rel, corner, ok_line in (
+                (REPORT, "ss_125C_3v00", "ok     standalone run:"),
+                (SDF_REPORT, "tt_025C_3v30", "ok     spef/sdf run:")):
+            with self.subTest(report=rel):
+                scratch = Path(tempfile.mkdtemp(prefix="skew-"))
+                self.addCleanup(shutil.rmtree, scratch)
+                shutil.copytree(self.tmp, scratch, dirs_exist_ok=True)
+                edit_json(scratch, rel, lambda d: corner_of(
+                    d, corner).update(clock_skew_ns=1.5))
+                errors, _, out = run_check(scratch)
+                self.assertTrue(any(
+                    rel in e and corner in e and "clock_skew_ns" in e
+                    and "1.5" in e for e in errors), errors)
+                self.assertNotIn(ok_line, out)
+
+    def test_absent_engine_versions_fail(self):
+        for rel in (REPORT, SDF_REPORT):
+            edit_json(self.tmp, rel, lambda d: d.pop("engine_version"))
+        errors, _, out = run_check(self.tmp)
+        for rel in (REPORT, SDF_REPORT):
+            self.assertTrue(any(
+                rel in e and "engine_version" in e for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+
 class ImplementationIdentity(ScratchTree):
     def test_substituted_asbuilt_netlist_with_same_toplevel_fails(self):
         (self.tmp / ASBUILT_V).write_text(SUBSTITUTED_NETLIST)
