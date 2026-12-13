@@ -218,20 +218,28 @@ What each row rests on:
   SHA-256 library digest, and the nominal corner's digest must agree
   across both reports.
 - **Clock and I/O.** Both reports must record an ideal clock with
-  `clock_uncertainty.applied: false`. Each request leaves
+  `clock_uncertainty.applied: false`. Every corner must have zero skew and
+  carry no `clock_propagation` evidence. Each request leaves
   `constraints.clock_uncertainty_ns` omitted or null. The request supplies
   the I/O delays and, when the report omits the clock target, the
   clock port and period marked `(request)` in the table. Both requests must
   use the `clk` port named by DR-0008, and a reported clock target must match
-  its request. A per-port delay override replaces both scalar bounds for
+  its request. The layout pin reads the scalar clock port and period. The
+  supplemental pin also accepts one `{port, period_ns}` entry in
+  `constraints.clocks`. A request combining the two forms fails.
+  A per-port delay override replaces both scalar bounds for
   that port. Both explicit bounds must match the DR-0008 budget.
   Requests and reports must time paths from every decoder data input.
   The runs share DR-0008's constraints, DEF, toplevel, cell library and engine.
 - **Interconnect and SDF.** The standalone run must show zero wire RC,
   with no SPEF input, wire-load model or SDF export and a
   `parasitics_source` of `none`. The SPEF/SDF run must annotate every design
-  net using the SPEF named in its request. The selected SPEF must match the
-  SHA-256 documented under [Post-route SDF export](#post-route-sdf-export-sdfrequestjson).
+  net using the SPEF named in its request. Reader warnings, a measured
+  unchanged delay fingerprint, or an unannotated driver on a timed net
+  invalidate the nominal row. An unknown fingerprint is allowed, and
+  floating drivers are excluded from the unannotated count. The selected
+  SPEF must match the SHA-256 documented under
+  [Post-route SDF export](#post-route-sdf-export-sdfrequestjson).
   The request enables SDF export and the report records the export's path
   and digest. That digest must match the bytes of the retained SDF selected
   by the as-built functional request.

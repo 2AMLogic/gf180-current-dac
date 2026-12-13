@@ -500,6 +500,70 @@ class InconsistentAssumptions(ScratchTree):
         self.assertIn("8.0", errors[0])
         self.assertIn("10.0", errors[0])
 
+    def test_supplemental_single_clock_list_matches_scalar_shorthand(self):
+        def use_list(doc):
+            c = doc["constraints"]
+            c["clocks"] = [{"port": c.pop("clock_port"),
+                            "period_ns": c.pop("clock_period_ns")}]
+
+        edit_json(self.tmp, SDF_REQUEST, use_list)
+        self.assertEqual(run_check(self.tmp), run_check(ROOT))
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d["constraints"]["clocks"][0]
+                  .update(period_ns=20))
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(SDF_REQUEST in e and "DR-0008" in e
+                            and "20" in e for e in errors), errors)
+        self.assertTrue(any(SDF_REPORT in e and "10" in e and "20" in e
+                            for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_scalar_clock_cannot_be_combined_with_a_clock_list(self):
+        for period in (10, 20):
+            with self.subTest(period=period):
+                edit_json(self.tmp, SDF_REQUEST, lambda d: d["constraints"].update(
+                    clocks=[{"port": "clk", "period_ns": period}]))
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(SDF_REQUEST in e and "constraints.clocks" in e
+                                    and "clock_port" in e for e in errors), errors)
+                self.assertEqual((rows[-1]["setup"], rows[-1]["hold"]),
+                                 ("MISSING", "MISSING"))
+                self.assertNotIn("ok     spef/sdf run:", out)
+                self.assertIn("ok     standalone run: 5/5 corners", out)
+
+    def test_clock_list_must_be_supported_by_the_pin_and_name_one_clock(self):
+        clock = {"port": "clk", "period_ns": 10}
+        for request, clocks in ((REQUEST, [clock]), (SDF_REQUEST, []),
+                                (SDF_REQUEST, [clock, clock]),
+                                (SDF_REQUEST, [dict(clock, edge="fall")]),
+                                (SDF_REQUEST, [False])):
+            with self.subTest(request=request, clocks=clocks):
+                shutil.copyfile(ROOT / request, self.tmp / request)
+
+                def replace(doc):
+                    c = doc["constraints"]
+                    del c["clock_port"], c["clock_period_ns"]
+                    c["clocks"] = clocks
+
+                edit_json(self.tmp, request, replace)
+                errors, _, _ = run_check(self.tmp)
+                self.assertTrue(any(request in e and "constraints.clocks" in e
+                                    for e in errors), errors)
+
+    def test_clock_groups_cannot_add_domains_to_the_single_clock(self):
+        groups = [["clk"], ["other_clk"]]
+        edit_json(self.tmp, SDF_REQUEST, lambda d: d["constraints"].update(clock_groups=groups))
+        edit_json(self.tmp, SDF_REPORT, lambda d: d["clock_targets"].update(clock_groups=groups))
+        errors, _, out = run_check(self.tmp)
+        for rel in (SDF_REQUEST, SDF_REPORT):
+            self.assertTrue(any(rel in e and "clock_groups" in e for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_malformed_report_clock_target_cannot_use_the_request_fallback(self):
+        edit_json(self.tmp, SDF_REPORT, lambda d: d.update(clock_targets={}))
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(SDF_REPORT in e and "clock target" in e for e in errors), errors)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
     def test_agreeing_records_must_use_the_dr0008_clock_port(self):
         def change_target(doc):
             doc["clock_targets"]["clocks"][0]["port"] = "din[0]"
@@ -557,6 +621,25 @@ class InconsistentAssumptions(ScratchTree):
                                 for e in errors), errors)
         self.assertNotIn("ok     standalone run:", out)
         self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_corner_propagation_evidence_invalidates_only_that_corner(self):
+        for report, run in ((REPORT, "standalone"), (SDF_REPORT, "spef/sdf")):
+            for sinks in (["_46_/CLK"], []):
+                with self.subTest(report=report, sinks=sinks):
+                    evidence = {"clock_sinks": len(sinks), "clock_sinks_sample": sinks,
+                                "max_network_latency_ns": 0.34 if sinks else None}
+                    edit_json(self.tmp, report, lambda d: corner_of(d, CORNERS[0])
+                              .update(clock_propagation=evidence))
+                    errors, rows, out = run_check(self.tmp)
+                    self.assertTrue(any(report in e and CORNERS[0] in e
+                                        and "clock_propagation" in e for e in errors), errors)
+                    self.assertEqual([(r["run"], r["corner"]) for r in rows
+                                      if (r["setup"], r["hold"]) == ("MISSING", "MISSING")],
+                                     [(run, CORNERS[0])])
+                    self.assertNotIn("ideal", next(r["clock"] for r in rows
+                                     if r["run"] == run and r["corner"] == CORNERS[0]))
+                    self.assertNotIn(f"ok     {run} run:", out)
+                shutil.copyfile(ROOT / report, self.tmp / report)
 
     def test_reports_cannot_agree_on_applied_clock_uncertainty(self):
         for report in (REPORT, SDF_REPORT):
@@ -703,6 +786,33 @@ class InconsistentAssumptions(ScratchTree):
         self.assertTrue(any(SDF_REPORT in e and "SPEF annotation" in e
                             for e in errors), errors)
         self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_spef_completeness_requires_consistent_annotation_evidence(self):
+        for field, value in (("reader_warning_count", 1), ("delay_changed", False),
+                             ("reader_warning_count", False), ("delay_changed", 1),
+                             ("unannotated_driver_count", 8),
+                             ("floating_driver_count", None),
+                             ("reader_warning_sample", ["net not found"]),
+                             ("annotation_warning", "read_spef discarded annotation")):
+            with self.subTest(field=field):
+                shutil.copyfile(ROOT / SDF_REPORT, self.tmp / SDF_REPORT)
+                edit_json(self.tmp, SDF_REPORT, lambda d: d["corners"][0]
+                          ["spef_annotation"].update({field: value}))
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(SDF_REPORT in e and CORNERS[0] in e
+                                    and field in e for e in errors), errors)
+                self.assertEqual((rows[-1]["setup"], rows[-1]["hold"]),
+                                 ("MISSING", "MISSING"))
+                self.assertIn("incomplete annotation", rows[-1]["interconnect"])
+                self.assertNotIn("ok     spef/sdf run:", out)
+                self.assertIn("ok     standalone run: 5/5 corners", out)
+
+    def test_unknown_delay_fingerprint_and_partial_drivers_allow_coverage(self):
+        edit_json(self.tmp, SDF_REPORT, lambda d: d["corners"][0]["spef_annotation"]
+                  .update(delay_changed=None, partially_unannotated_driver_count=1))
+        errors, _, out = run_check(self.tmp)
+        self.assertEqual(errors, [])
+        self.assertIn("ok     spef/sdf run: 1/1 corners", out)
 
     def test_spef_sdf_interconnect_must_match_its_request(self):
         def drop_spef(doc):

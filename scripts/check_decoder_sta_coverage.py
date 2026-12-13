@@ -251,7 +251,44 @@ def _check_false_paths(exclusions, rel, field, errors):
         )
 
 
-def _check_request(root, rel, budget, errors):
+def _request_clock(constraints, run, rel, budget, errors):
+    port = constraints.get("clock_port")
+    period = constraints.get("clock_period_ns")
+    port_field, period_field = "constraints.clock_port", "constraints.clock_period_ns"
+    if constraints.get("clock_groups") is not None:
+        errors.append(f"{rel}: DR-0008's single clock cannot use `constraints.clock_groups`")
+    clocks = constraints.get("clocks")
+    if clocks is not None:
+        if run == STANDALONE:
+            errors.append(f"{rel}: the layout pin uses scalar clock constraints "
+                          "and does not support `constraints.clocks`")
+        elif port is not None or period is not None:
+            errors.append(f"{rel}: `constraints.clocks` conflicts with the "
+                          "clock_port/clock_period_ns shorthand")
+        elif (not isinstance(clocks, list) or len(clocks) != 1
+              or not isinstance(clocks[0], dict)
+              or clocks[0].keys() != {"port", "period_ns"}):
+            errors.append(f"{rel}: `constraints.clocks` must contain exactly "
+                          "one clock with fields `port` and `period_ns`")
+            return None, None
+        else:
+            port, period = clocks[0]["port"], clocks[0]["period_ns"]
+            port_field = "constraints.clocks[0].port"
+            period_field = "constraints.clocks[0].period_ns"
+    if port != CLOCK_PORT:
+        errors.append(f"{rel}: `{port_field}` is {port!r}, but DR-0008 "
+                      f"defines the I/O budget relative to {CLOCK_PORT!r}")
+    expected = budget.get("clock_period_ns")
+    if not _number(period) or period <= 0:
+        errors.append(f"{rel}: `{period_field}` must be a positive period in ns, "
+                      f"found {period!r}")
+    elif expected is not None and not _same(period, expected):
+        errors.append(f"{rel}: `{period_field}` is {period!r}, "
+                      f"but DR-0008 sets it to {expected!r}")
+    return port, period
+
+
+def _check_request(root, run, rel, budget, errors):
     doc = _load(root, rel, errors)
     if doc is None:
         return None
@@ -259,6 +296,7 @@ def _check_request(root, rel, budget, errors):
     constraints = doc.get("constraints")
     pdk = pdk if isinstance(pdk, dict) else {}
     constraints = constraints if isinstance(constraints, dict) else {}
+    port, period = _request_clock(constraints, run, rel, budget, errors)
     request = {
         "corners": pdk.get("corners"),
         "cell_library": pdk.get("cell_library"),
@@ -267,19 +305,18 @@ def _check_request(root, rel, budget, errors):
         "sdf": doc.get("sdf", False),
         "toplevel": doc.get("hdl_toplevel"),
         "geometry_source": doc.get("geometry_source"),
-        "clock_port": constraints.get("clock_port"),
+        "clock_port": port,
+        "clock_period_ns": period,
     }
-    if request["clock_port"] != CLOCK_PORT:
-        errors.append(
-            f"{rel}: `constraints.clock_port` is {request['clock_port']!r}, "
-            f"but DR-0008 defines the I/O budget relative to {CLOCK_PORT!r}"
-        )
-    for key, _ in BUDGET_ROWS:
+    for key in ("input_delay_ns", "output_delay_ns"):
         request[key] = constraints.get(key)
         if not _number(request[key]):
             errors.append(
                 f"{rel}: `constraints.{key}` is missing or malformed"
             )
+        elif key in budget and not _same(request[key], budget[key]):
+            errors.append(f"{rel}: `constraints.{key}` is {request[key]!r}, "
+                          f"but DR-0008 sets it to {budget[key]!r}")
     _check_false_paths(constraints.get("false_path_from"), rel,
                        "constraints.false_path_from", errors)
     before = len(errors)
@@ -449,7 +486,8 @@ def _result(entry, check, where, errors):
     return True
 
 
-def _check_corner(root, entry, corner, request, source, label, errors):
+def _check_corner(root, entry, row, request, source, label, run_valid, errors):
+    corner = row["corner"]
     where = f"{label} corner {corner!r}"
     before = len(errors)
     if entry.get("timing_status") != "constrained":
@@ -497,6 +535,11 @@ def _check_corner(root, entry, corner, request, source, label, errors):
             f"{where}: `clock_skew_ns` is {skew!r}, not the 0 ns of the "
             f"ideal clock basis {STA_README} documents"
         )
+        row["clock"] = "invalid clock skew"
+    if entry.get("clock_propagation") is not None:
+        errors.append(f"{where}: `clock_propagation` records a propagated "
+                      "analysis under the ideal-clock assumption")
+        row["clock"] = "propagation recorded"
     log = entry.get("engine_log")
     log = log if isinstance(log, dict) else {}
     outcome, returncode = log.get("outcome"), log.get("returncode")
@@ -514,12 +557,13 @@ def _check_corner(root, entry, corner, request, source, label, errors):
             f"{parasitics!r}, expected {source!r} for the run's "
             "interconnect treatment"
         )
-    nets = _check_corner_artifacts(root, entry, source, where, errors)
-    valid_corner = len(errors) == before
+    row["interconnect"] += _check_corner_artifacts(root, entry, source, where, errors)
+    valid_corner = run_valid and len(errors) == before
     setup = _result(entry, "setup", where, errors) and valid_corner
     hold = _result(entry, "hold", where, errors) and valid_corner
-    return ("ok" if setup else "MISSING", "ok" if hold else "MISSING",
-            nets, deck_hash)
+    row["setup"] = "ok" if setup else "MISSING"
+    row["hold"] = "ok" if hold else "MISSING"
+    return deck_hash
 
 
 def _check_corner_artifacts(root, entry, source, where, errors):
@@ -530,6 +574,13 @@ def _check_corner_artifacts(root, entry, source, where, errors):
             errors.append(f"{where}: expected no SPEF annotation or SDF export")
         return ""
 
+    nets = _check_spef_annotation(annotation, where, errors)
+    _check_sdf_export(root, sdf, where, errors)
+    return nets
+
+
+def _check_spef_annotation(annotation, where, errors):
+    before = len(errors)
     annotation = annotation if isinstance(annotation, dict) else {}
     annotated = annotation.get("design_nets_annotated")
     total = annotation.get("design_nets_total")
@@ -540,8 +591,38 @@ def _check_corner_artifacts(root, entry, source, where, errors):
             f"{where}: SPEF annotation is incomplete: {annotated!r} of "
             f"{total!r} design nets annotated"
         )
-    _check_sdf_export(root, sdf, where, errors)
-    return f" {annotated}/{total} nets" if type(annotated) is int else ""
+    warnings = annotation.get("reader_warning_count")
+    if type(warnings) is not int or warnings != 0:
+        errors.append(f"{where}: `spef_annotation.reader_warning_count` "
+                      f"must be integer zero, found {warnings!r}")
+    changed = annotation.get("delay_changed")
+    if changed is not True and changed is not None:
+        errors.append(f"{where}: `spef_annotation.delay_changed` is {changed!r}; "
+                      "the delay fingerprint must be changed or unknown")
+    # KLT excludes floating drivers from its unannotated count. When it
+    # cannot identify floating drivers, the raw unannotated count applies.
+    raw = annotation.get("unannotated_driver_count")
+    floating = annotation.get("floating_driver_count")
+    for key, count in (("unannotated_driver_count", raw),
+                       ("floating_driver_count", floating)):
+        if count is not None and (type(count) is not int or count < 0):
+            errors.append(f"{where}: `spef_annotation.{key}` must be a "
+                          f"nonnegative count or null, found {count!r}")
+    if (raw or 0) != (floating or 0):
+        errors.append(f"{where}: `spef_annotation.unannotated_driver_count` is {raw}, "
+                      f"but `floating_driver_count` is {floating!r}; "
+                      "every unannotated driver must be accounted for as floating")
+    if annotation.get("annotation_warning") is not None:
+        errors.append(f"{where}: `spef_annotation.annotation_warning` records "
+                      f"{annotation['annotation_warning']!r}")
+    for field in ("design_nets_missing_sample", "reader_warning_sample",
+                  "unannotated_driver_sample", "unannotated_driver_detail"):
+        if annotation.get(field) not in (None, []):
+            errors.append(f"{where}: `spef_annotation.{field}` contains "
+                          "evidence of incomplete annotation")
+    if len(errors) != before:
+        return " (incomplete annotation)"
+    return f" {annotated}/{total} nets"
 
 
 def _check_sdf_export(root, sdf, where, errors):
@@ -574,7 +655,8 @@ def _check_sdf_export(root, sdf, where, errors):
 
 def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
                errors, rows):
-    request = _check_request(root, request_rel, budget, errors)
+    before = len(errors)
+    request = _check_request(root, name, request_rel, budget, errors)
     report = _load(root, report_rel, errors)
     if request is None or report is None or request["corners"] is None:
         return None
@@ -598,13 +680,6 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
                 f"{request_rel}: nominal corner {NOMINAL_CORNER!r} "
                 f"is missing from the {DR} corner table"
             )
-    for key, value in (budget or {}).items():
-        if not _same(request[key], value):
-            errors.append(
-                f"{request_rel}: `constraints.{key}` is {request[key]!r}, but "
-                f"DR-0008 sets it to {value!r}"
-            )
-
     label = f"{report_rel}: {name} run"
     _check_false_paths(report.get("false_path_from"), label,
                        "false_path_from", errors)
@@ -654,12 +729,15 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             f"setup or hold uncertainty under {STA_README}; found {uncertainty!r}"
         )
         clock_basis = "invalid clock uncertainty"
-    if clocks is None:
+    if targets is None:
         clock_text = (
             f"{request['clock_port']} {request['clock_period_ns']} ns "
             f"(request), {clock_basis}"
         )
     else:
+        if isinstance(targets, dict) and targets.get("clock_groups", []) != []:
+            errors.append(f"{label}: DR-0008's single clock requires empty "
+                          "`clock_targets.clock_groups`")
         clock = (clocks[0] if isinstance(clocks, list) and len(clocks) == 1
                  and isinstance(clocks[0], dict) else None)
         if clock is None:
@@ -714,6 +792,7 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             treatment = f"SPEF {posixpath.basename(spef)}"
         source = "spef"
 
+    run_assumptions_valid = len(errors) == before
     entries = report.get("corners")
     if not isinstance(entries, list):
         errors.append(f"{label}: `corners` is not a list")
@@ -742,22 +821,21 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
     deck_hashes = {}
     for corner in corners:
         row = {"run": name, "corner": corner, "voltage": voltage(corner),
-               "clock": clock_text, "io in/out": request["io_text"]}
+               "clock": clock_text, "io in/out": request["io_text"],
+               "interconnect": treatment}
         entry = by_corner.get(corner, [None])[0]
         if entry is None:
             errors.append(
                 f"{label} corner {corner!r} has no row in the report (missing)"
             )
-            row.update(setup="MISSING", hold="MISSING",
-                       interconnect=treatment)
+            row.update(setup="MISSING", hold="MISSING")
         else:
-            setup, hold, nets, deck_hash = _check_corner(
-                root, entry, corner, request, source, label, errors)
+            deck_hash = _check_corner(root, entry, row, request, source, label,
+                                      run_assumptions_valid, errors)
             if corner == NOMINAL_CORNER:
                 nominal_deck_hash = deck_hash
             if deck_hash is not None:
                 deck_hashes[corner] = deck_hash
-            row.update(setup=setup, hold=hold, interconnect=treatment + nets)
         rows.append(row)
 
     return {"request": request, "rel": report_rel,
