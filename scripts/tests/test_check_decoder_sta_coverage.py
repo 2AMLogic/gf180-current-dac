@@ -1405,6 +1405,46 @@ class RenderedEvidence(ScratchTree):
                 self.assertTrue(all(r["setup"] == r["hold"] == "MISSING"
                                     for r in mine))
 
+    def test_supplemental_toplevel_mismatch_withholds_only_that_run(self):
+        for rel in (SDF_REQUEST, SDF_REPORT):
+            edit_json(self.tmp, rel, lambda d: d.update(hdl_toplevel="other_decoder"))
+        errors, rows, out = run_check(self.tmp)
+        self.assertTrue(any("other_decoder" in e for e in errors), errors)
+        self.assertTrue(all(r["setup"] == r["hold"] == "UNBOUND"
+                            for r in rows if r["run"] == "spef/sdf"))
+        self.assertTrue(all(r["setup"] == r["hold"] == "ok"
+                            for r in rows if r["run"] == "standalone"))
+        self.assertIn("ok     standalone run: 5/5", out)
+        self.assertNotIn("ok     spef/sdf run", out)
+
+    def test_standalone_toplevel_mismatch_preserves_supplemental_row(self):
+        for rel in (REQUEST, REPORT):
+            edit_json(self.tmp, rel, lambda d: d.update(hdl_toplevel="other_decoder"))
+        errors, rows, out = run_check(self.tmp)
+        self.assertTrue(errors)
+        self.assertTrue(all(r["setup"] == r["hold"] == "UNBOUND"
+                            for r in rows if r["run"] == "standalone"))
+        self.assertTrue(all(r["setup"] == r["hold"] == "ok"
+                            for r in rows if r["run"] == "spef/sdf"))
+        self.assertIn("ok     spef/sdf run: 1/1", out)
+
+    def test_missing_run_input_preserves_the_other_run(self):
+        for rel, other, summary in (
+                (REQUEST, "spef/sdf", "ok     spef/sdf run: 1/1"),
+                (REPORT, "spef/sdf", "ok     spef/sdf run: 1/1"),
+                (SDF_REQUEST, "standalone", "ok     standalone run: 5/5"),
+                (SDF_REPORT, "standalone", "ok     standalone run: 5/5")):
+            with self.subTest(missing=rel):
+                (self.tmp / rel).rename(self.tmp / (rel + ".gone"))
+                errors, rows, out = run_check(self.tmp)
+                (self.tmp / (rel + ".gone")).rename(self.tmp / rel)
+                self.assertTrue(errors)
+                mine = [r for r in rows if r["run"] == other]
+                self.assertTrue(mine)
+                self.assertTrue(all(r["setup"] == r["hold"] == "ok"
+                                    for r in mine), mine)
+                self.assertIn(summary, out)
+
     def test_emptied_supplemental_corner_list_keeps_the_nominal_row(self):
         edit_json(self.tmp, SDF_REPORT, lambda d: d.update(corners=[]))
         errors, rows, _ = run_check(self.tmp)

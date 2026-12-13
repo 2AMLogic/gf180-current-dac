@@ -425,14 +425,17 @@ def _check_pairing(root, errors):
     return hashes
 
 
-def _check_netlist_selection(root, toplevel, errors):
+def _check_netlist_selection(root, errors):
+    """The as-built request selects the as-built netlist exactly once. Returns
+    (the request's `hdl_toplevel`, the netlist's module name); either is None
+    where unreadable. The per-run toplevel comparison is `_check_toplevel`."""
     doc = _load(root, ASBUILT_REQUEST, errors)
     if doc is None:
-        return
+        return None, None
     sources = doc.get("sources")
     if not isinstance(sources, list):
         errors.append(f"{ASBUILT_REQUEST}: `sources` is not a list")
-        return
+        return None, None
     selected = [p for p in (_resolve(ASBUILT_REQUEST, s) for s in sources)
                 if p is not None]
     if selected.count(ASBUILT_V) != 1:
@@ -441,20 +444,29 @@ def _check_netlist_selection(root, toplevel, errors):
             f"{selected.count(ASBUILT_V)} times; the as-built netlist must be "
             "selected exactly once"
         )
-    if doc.get("hdl_toplevel") != toplevel:
-        errors.append(
-            f"{ASBUILT_REQUEST}: `hdl_toplevel` is "
-            f"{doc.get('hdl_toplevel')!r}, not the STA toplevel {toplevel!r}"
-        )
     netlist = _read(root, ASBUILT_V, errors)
     m = (re.search(r"^\s*module\s+(\w+)", netlist, re.M)
          if netlist is not None else None)
-    if m is None or m.group(1) != toplevel:
-        declared = m.group(1) if m else None
-        errors.append(
-            f"{ASBUILT_V}: declares module {declared!r}, not the STA "
-            f"toplevel {toplevel!r}"
-        )
+    return doc.get("hdl_toplevel"), (m.group(1) if m else None)
+
+
+def _check_toplevels(tops, selection, errors):
+    """Compare each available run's STA toplevel (`tops`: run -> toplevel)
+    with the as-built request's and the netlist's. One finding per fault,
+    naming every run it affects. Returns run -> bool."""
+    request_top, module = selection
+    ok = {run: True for run in tops}
+    for label, actual, where in (
+            ("`hdl_toplevel`", request_top, ASBUILT_REQUEST),
+            ("declares module", module, ASBUILT_V)):
+        bad = [run for run, top in tops.items() if top != actual]
+        for run in bad:
+            ok[run] = False
+        if bad:
+            wanted = ", ".join(f"{run} run {tops[run]!r}" for run in bad)
+            errors.append(f"{where}: {label} is {actual!r}, not the STA "
+                          f"toplevel of the {wanted}")
+    return ok
 
 
 @dataclass
@@ -1135,9 +1147,13 @@ def check_sta_coverage(errors, root=None):
         rows.extend(run_rows)
     first = runs[0]["request"] if runs[0] else None
     run_before = len(errors)
-    if first is not None:
-        _check_netlist_selection(root, first["toplevel"], errors)
-    netlist_clean = first is not None and len(errors) == run_before
+    selection = _check_netlist_selection(root, errors)
+    selection_clean = len(errors) == run_before
+    toplevel_ok = _check_toplevels(
+        {name: run["request"]["toplevel"]
+         for (name, _, _), run in zip(RUNS, runs) if run is not None},
+        selection, errors)
+    netlist_clean = selection_clean and bool(toplevel_ok) and all(toplevel_ok.values())
     if pairing_clean and all(clean) and netlist_clean:
         print(
             f"ok     both reports analysed {DEF} (sha256:{hashes.get(DEF)}); "
@@ -1151,7 +1167,7 @@ def check_sta_coverage(errors, root=None):
         shared = [
             ("constraints.clock_port", "clock_port"),
             ("constraints.clock_period_ns", "clock_period_ns"),
-            ("def", "def"), ("hdl_toplevel", "toplevel"),
+            ("def", "def"),
             ("geometry_source", "geometry_source"),
             ("pdk.cell_library", "cell_library"),
         ]
@@ -1176,15 +1192,18 @@ def check_sta_coverage(errors, root=None):
                 f"`deck.content_hash` is {supplemental_deck}, but "
                 f"{RUNS[0][2]} records {standalone_deck}"
             )
-    shared_clean = (declaration_clean and pairing_clean and netlist_clean
+    shared_clean = (declaration_clean and pairing_clean and selection_clean
                     and all(run["engine_matches_route"]
                             for run in runs if run is not None)
                     and len(errors) == run_before)
-    if not (pairing_clean and netlist_clean):
-        # The implementation binding failed: no row may claim coverage of it.
-        for row in rows:
-            if row["setup"] == "ok" or row["hold"] == "ok":
-                row.update(setup="UNBOUND", hold="UNBOUND")
+    for row in rows:
+        # A failed shared binding withholds every row; a run whose own
+        # toplevel mismatches withholds only that run's rows.
+        shared_unbound = not (pairing_clean and selection_clean)
+        run_unbound = toplevel_ok.get(row["run"]) is False
+        if (shared_unbound or run_unbound) and (
+                row["setup"] == "ok" or row["hold"] == "ok"):
+            row.update(setup="UNBOUND", hold="UNBOUND")
     owners = {}
     for index, run in enumerate(runs):
         if run is None:
@@ -1213,7 +1232,8 @@ def check_sta_coverage(errors, root=None):
         covered = [r for r in run_rows
                    if r["setup"] == "ok" and r["hold"] == "ok"]
         complete = run_rows and len(covered) == len(run_rows)
-        if complete and run_clean and shared_clean:
+        if (complete and run_clean and shared_clean
+                and toplevel_ok.get(name, False)):
             treatment = run_rows[0]["interconnect"]
             note = (", supplemental nominal data" if name == SPEF_SDF else "")
             print(f"ok     {name} run: {len(covered)}/{len(run_rows)} corners "
