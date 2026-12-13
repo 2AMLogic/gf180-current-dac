@@ -212,9 +212,10 @@ What each row rests on:
   its corner's Tcl script and a distinct engine invocation across both
   reports, including the two nominal rows. The worst setup and hold
   slacks and the corresponding path slacks must be finite and below the
-  unconstrained sentinel in magnitude. Each path must name its startpoint
-  and endpoint. Boundary startpoints must be decoder data inputs, and
-  boundary endpoints and output-delay checks must use decoder outputs.
+  unconstrained sentinel in magnitude. For setup and hold, the routed DEF
+  must connect the named decoder input to the capture flop's `D` pin,
+  directly or through combinational logic. An output-delay check must
+  start at the flop that drives the named decoder output.
   Each path's setup or hold check type must match its engine role. The path
   must report `consistent_with_aggregate: true` and agree with its aggregate
   within the STA tool's 1e-4 ns tolerance. A missing or duplicated corner
@@ -246,10 +247,12 @@ What each row rests on:
 - **Interconnect and SDF.** The standalone run must show zero wire RC,
   with no SPEF input, wire-load model or SDF export and a
   `parasitics_source` of `none`. The SPEF/SDF run must annotate every design
-  net using the SPEF named in its request. The SPEF-side and design-side
-  counts must agree on how many net names matched. The SPEF can declare
-  extra names, so the totals can differ. Reader warnings, a measured
-  unchanged delay fingerprint, or an unannotated driver on a timed net
+  net using the SPEF named in its request. The checker counts distinct
+  `*D_NET` names in that file and net names in the routed DEF, including
+  special nets. Both `nets_annotated` and `design_nets_annotated` must
+  equal the number of names shared by those files. Extra SPEF names count
+  only toward the SPEF total. Reader warnings, a measured unchanged
+  delay fingerprint, or an unannotated driver on a timed net
   invalidate the nominal row. An unknown fingerprint is allowed, and
   floating drivers are excluded from the unannotated count. The selected
   SPEF must match the SHA-256 documented under

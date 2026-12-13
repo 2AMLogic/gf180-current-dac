@@ -89,6 +89,15 @@ def corner_of(doc, corner):
     return next(c for c in doc["corners"] if c["corner"] == corner)
 
 
+def replace_spef(root, text):
+    path = root / cov.SPEF
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.write_text(text)
+    readme = root / STA_README
+    readme.write_text(readme.read_text().replace(
+        before, hashlib.sha256(path.read_bytes()).hexdigest()))
+
+
 class ScratchTree(unittest.TestCase):
     """A scratch copy of every input the check reads."""
 
@@ -262,6 +271,29 @@ class InconsistentAssumptions(ScratchTree):
         self.assertEqual(errors, [])
         self.assertIn("ok     standalone run: 5/5 corners", out)
         self.assertIn("ok     spef/sdf run: 1/1 corners", out)
+
+    def test_worst_path_must_connect_the_reported_points_for_its_role(self):
+        corner = "ss_125C_3v00"
+        # _63_ captures din[0] and drives b_q[0]. _31_ drives t_q[31].
+        cases = (
+            ("hold", "din[9]", "b_q[0]"),        # no input-to-output path
+            ("hold", "_63_/CLK", "_31_/D"),     # no register-to-register path
+            ("hold", "din[9]", "_63_/D"),       # real pins, no connecting logic
+            ("output_hold", "din[0]", "b_q[0]"),
+            ("output_hold", "_31_/CLK", "b_q[0]"),
+        )
+        for role, start, end in cases:
+            with self.subTest(role=role, start=start, end=end):
+                edit_json(self.tmp, REPORT, lambda d: corner_of(d, corner)["worst_hold_path"]
+                          .update(check_type=role, engine_check_role=role.replace("_", " "),
+                                  startpoint=start, endpoint=end))
+                errors, rows, out = run_check(self.tmp)
+                self.assertTrue(any(corner in e and start in e and end in e and DEF in e
+                                    for e in errors), errors)
+                row = next(r for r in rows if r["corner"] == corner)
+                self.assertEqual((row["setup"], row["hold"]), ("ok", "MISSING"))
+                self.assertNotIn("ok     standalone run:", out)
+                self.assertIn("ok     spef/sdf run: 1/1 corners", out)
 
     def test_worst_paths_require_named_endpoints(self):
         for field, blank in (("startpoint", ""), ("endpoint", "  ")):
@@ -904,22 +936,52 @@ class InconsistentAssumptions(ScratchTree):
                 edit_json(self.tmp, SDF_REPORT, lambda d: d["corners"][0][
                     "spef_annotation"].update(nets_annotated=matched, nets_total=total))
                 errors, rows, out = run_check(self.tmp)
-                self.assertTrue(any(
-                    SDF_REPORT in e and CORNERS[0] in e and "nets_annotated" in e
-                    and "design_nets_annotated" in e for e in errors), errors)
+                field = "nets_annotated" if matched != 182 else "nets_total"
+                self.assertTrue(any(SDF_REPORT in e and CORNERS[0] in e
+                                    and field in e and "expected 182" in e for e in errors), errors)
                 self.assertEqual((rows[-1]["setup"], rows[-1]["hold"]),
                                  ("MISSING", "MISSING"))
                 self.assertNotIn("182/182 nets", out)
                 self.assertNotIn("ok     spef/sdf run:", out)
                 self.assertIn("ok     standalone run: 5/5 corners", out)
 
+    def test_spef_report_cannot_shrink_the_measured_net_counts(self):
+        edit_json(self.tmp, SDF_REPORT, lambda d: d["corners"][0]["spef_annotation"]
+                  .update(nets_total=1, nets_annotated=1, design_nets_total=1,
+                          design_nets_annotated=1))
+        errors, rows, out = run_check(self.tmp)
+        self.assertTrue(any(CORNERS[0] in e and "spef_annotation.nets_total" in e
+                            and "expected 182" in e and "*D_NET" in e for e in errors), errors)
+        self.assertEqual((rows[-1]["setup"], rows[-1]["hold"]), ("MISSING", "MISSING"))
+        self.assertNotIn("1/1 nets", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+        self.assertIn("ok     standalone run: 5/5 corners", out)
+
     def test_spef_can_have_more_net_names_than_the_design(self):
+        spef = (self.tmp / cov.SPEF).read_text()
+        spef += "\n*D_NET extra 0.001\n*CAP\n1 extra:1 0.001\n*END\n"
+        replace_spef(self.tmp, spef)
         edit_json(self.tmp, SDF_REPORT, lambda d: d["corners"][0][
             "spef_annotation"].update(nets_total=183))
         errors, _, out = run_check(self.tmp)
         self.assertEqual(errors, [])
         self.assertIn("ok     spef/sdf run: 1/1 corners", out)
         self.assertIn("182/182 nets", out)
+
+    def test_spef_counts_distinguish_mapped_names_from_missing_design_nets(self):
+        # The number of *D_NET records stays the same in both cases.
+        original = (self.tmp / cov.SPEF).read_text()
+        mapped = original.replace("*PORTS", "*NAME_MAP\n*1 VDD\n\n*PORTS")
+        mapped = mapped.replace("*D_NET VDD ", "*D_NET *1 ")
+        replace_spef(self.tmp, mapped)
+        self.assertEqual(run_check(self.tmp)[0], [])
+
+        replace_spef(self.tmp, mapped.replace("*1 VDD\n", "*1 extra\n"))
+        errors, rows, out = run_check(self.tmp)
+        self.assertTrue(any("spef_annotation.nets_annotated" in e and "expected 181" in e
+                            for e in errors), errors)
+        self.assertEqual((rows[-1]["setup"], rows[-1]["hold"]), ("MISSING", "MISSING"))
+        self.assertNotIn("182/182 nets", out)
 
     def test_spef_completeness_requires_consistent_annotation_evidence(self):
         for field, value in (("reader_warning_count", 1), ("delay_changed", False),

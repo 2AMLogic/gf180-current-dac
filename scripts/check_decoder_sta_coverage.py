@@ -14,7 +14,7 @@ only (stdlib; no klt, PDK, network or tool run), and fails unless:
   constrained, complete setup and a hold result (no `1e+39` sentinel), and
   the SPEF/SDF report holds one supplemental row at the nominal corner.
   Each corner has successful constraint checks and a distinct engine run.
-  Each worst path uses valid decoder ports at the boundary and agrees with
+  Each worst path connects timing points in the routed decoder and agrees with
   its engine check role and aggregate slack. Both runs match the routed
   design's nominal Liberty deck by name and digest, as well as its cell
   library, PDK variant, PDK version, engine and build;
@@ -40,6 +40,8 @@ import math
 import posixpath
 import re
 import sys
+from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -98,7 +100,7 @@ BUDGET_ROWS = (
 def _read(root, rel, errors):
     try:
         return (root / rel).read_text()
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         errors.append(f"{rel}: unreadable: {exc}")
         return None
 
@@ -465,8 +467,70 @@ def _check_netlist_selection(root, toplevel, errors):
         )
 
 
-def _check_spef_digest(root, selected, errors):
-    digest = _sha256(root, selected, errors)
+@dataclass
+class DecoderRoute:
+    net_names: set[str]
+    capture_paths: set[tuple[str, str]]
+    output_paths: set[tuple[str, str]]
+
+
+def _decoder_route(root, errors):
+    """Recover data-path connectivity from the pinned, flat decoder DEF."""
+    text = _read(root, DEF, errors) or ""
+    net_names = set()
+    cells = defaultdict(dict)
+    ports = {}
+    # The connection list precedes routing attributes in each DEF net entry.
+    sections = re.findall(r"^(?:SPECIAL)?NETS\s+\d+\s*;(.*?)^END (?:SPECIAL)?NETS",
+                          text, re.M | re.S)
+    for section in sections:
+        for net, connections in re.findall(r"^[ \t]*-\s+(\S+)\s+([^;+]*)", section, re.M):
+            net_names.add(net)
+            for instance, pin in re.findall(r"\(\s*(\S+)\s+(\S+)\s*\)", connections):
+                if instance == "PIN":
+                    ports[pin] = net
+                elif instance != "*":
+                    cells[instance][pin] = net
+
+    # Only combinational cells propagate a data input toward a capture pin.
+    # The decoder library's combinational outputs are named Z or ZN.
+    fanout = defaultdict(set)
+    captures = defaultdict(set)
+    launches = defaultdict(set)
+    for instance, pins in cells.items():
+        if {"CLK", "D", "Q"} <= pins.keys():
+            captures[pins["D"]].add(f"{instance}/D")
+            launches[pins["Q"]].update((f"{instance}/CLK", f"{instance}/Q"))
+        else:
+            output = pins.get("Z") or pins.get("ZN")
+            if output:
+                for net in set(pins.values()) - {output}:
+                    fanout[net].add(output)
+
+    capture_paths = set()
+    for port in DELAY_PORTS["input"] & ports.keys():
+        pending = [ports[port]]
+        seen = set()
+        while pending:
+            net = pending.pop()
+            if net not in seen:
+                seen.add(net)
+                capture_paths.update((port, pin) for pin in captures[net])
+                pending.extend(fanout[net] - seen)
+    # The as-built decoder wires each output directly to one flop Q.
+    output_paths = {(pin, port) for port in DELAY_PORTS["output"] & ports.keys()
+                    for pin in launches[ports[port]]}
+    return DecoderRoute(net_names, capture_paths, output_paths)
+
+
+def _spef_counts(root, selected, design_nets, errors):
+    """Check the selected bytes and count distinct names as the pinned KLT does."""
+    try:
+        data = (root / selected).read_bytes()
+    except OSError as exc:
+        errors.append(f"{selected}: unreadable: {exc}")
+        return None
+    digest = hashlib.sha256(data).hexdigest()
     text = _read(root, STA_README, errors)
     if text is None:
         return
@@ -477,14 +541,29 @@ def _check_spef_digest(root, selected, errors):
     )
     if documented is None:
         errors.append(f"{STA_README}: no documented sha256 for `{SPEF}`")
-    elif digest is not None and digest != documented.group(1):
+    elif digest != documented.group(1):
         errors.append(
             f"{selected}: SHA-256 {digest} differs from the routed SPEF digest "
             f"in {STA_README} ({documented.group(1)})"
         )
+    spef = data.decode("utf-8", errors="replace")
+    name_map = re.search(r"^[ \t]*\*NAME_MAP[ \t]*\r?\n(.*?)(?=^[ \t]*\*[A-Za-z]|\Z)",
+                         spef, re.M | re.S)
+    aliases = {}
+    if name_map:
+        aliases = dict(re.findall(r"^[ \t]*(\*\d+)[ \t]+(\S+)", name_map[1], re.M))
+    divider = re.search(r"^\*DIVIDER[ \t]+(\S)", spef, re.M)
+    separator = divider[1] if divider else "/"
+    names = set()
+    for raw in re.findall(r"^\*D_NET[ \t]+(\S+)", spef, re.M):
+        name = re.sub(r"\\(.)", r"\1", aliases.get(raw, raw))
+        names.add(name.replace(separator, "/"))
+    matched = len(names & design_nets)
+    return {"nets_total": len(names), "nets_annotated": matched,
+            "design_nets_total": len(design_nets), "design_nets_annotated": matched}
 
 
-def _result(entry, check, where, errors):
+def _result(entry, check, where, route, errors):
     slack_key = "worst_slack_ns" if check == "setup" else "worst_hold_slack_ns"
     path_key = f"worst_{check}_path"
     path = entry.get(path_key)
@@ -512,16 +591,6 @@ def _result(entry, check, where, errors):
                 f"found {path.get(key)!r}"
             )
         return False
-    # OpenSTA reports instance pins as instance/pin and decoder ports by name.
-    for key, direction in (("startpoint", "input"), ("endpoint", "output")):
-        point = path[key]
-        output_check = key == "endpoint" and check_type == f"output_{check}"
-        if (output_check or "/" not in point) and point not in DELAY_PORTS[direction]:
-            errors.append(
-                f"{where}: `{path_key}.{key}` names {point!r}; expected "
-                f"a timed decoder {direction} port"
-            )
-            return False
     role = path.get("engine_check_role")
     expected_role = check_type.replace("_", " ")
     if role != expected_role:
@@ -529,6 +598,16 @@ def _result(entry, check, where, errors):
             f"{where}: `{path_key}.engine_check_role` is {role!r}, "
             f"expected {expected_role!r}"
         )
+        return False
+    start, end = path["startpoint"], path["endpoint"]
+    output_check = check_type == f"output_{check}"
+    valid_paths = route.output_paths if output_check else route.capture_paths
+    if (start, end) not in valid_paths:
+        expected = ("a launching flop and its decoder output" if output_check else
+                    "a decoder data input and a reachable flop D pin")
+        errors.append(f"{where}: `{path_key}.startpoint` {start!r} and "
+                      f"`{path_key}.endpoint` {end!r} must identify {expected} "
+                      f"in {DEF} for {role!r}")
         return False
     path_slack = path.get("slack_ns")
     if not _number(path_slack) or abs(path_slack) >= SENTINEL:
@@ -589,7 +668,7 @@ def _check_engine_log(log, row, where, errors):
 
 
 def _check_corner(root, entry, row, request, source, label, run_valid,
-                  routed_provenance, errors):
+                  routed_provenance, decoder, spef_counts, errors):
     corner = row["corner"]
     where = f"{label} corner {corner!r}"
     before = len(errors)
@@ -665,16 +744,17 @@ def _check_corner(root, entry, row, request, source, label, run_valid,
             f"{parasitics!r}, expected {source!r} for the run's "
             "interconnect treatment"
         )
-    row["interconnect"] += _check_corner_artifacts(root, entry, source, where, errors)
+    row["interconnect"] += _check_corner_artifacts(root, entry, source, where,
+                                                   spef_counts, errors)
     valid_corner = run_valid and len(errors) == before
-    setup = _result(entry, "setup", where, errors) and valid_corner
-    hold = _result(entry, "hold", where, errors) and valid_corner
+    setup = _result(entry, "setup", where, decoder, errors) and valid_corner
+    hold = _result(entry, "hold", where, decoder, errors) and valid_corner
     row["setup"] = "ok" if setup else "MISSING"
     row["hold"] = "ok" if hold else "MISSING"
     return deck_hash
 
 
-def _check_corner_artifacts(root, entry, source, where, errors):
+def _check_corner_artifacts(root, entry, source, where, spef_counts, errors):
     annotation = entry.get("spef_annotation")
     sdf = entry.get("sdf")
     if source == "none":
@@ -682,12 +762,12 @@ def _check_corner_artifacts(root, entry, source, where, errors):
             errors.append(f"{where}: expected no SPEF annotation or SDF export")
         return ""
 
-    nets = _check_spef_annotation(annotation, where, errors)
+    nets = _check_spef_annotation(annotation, where, spef_counts, errors)
     _check_sdf_export(root, sdf, where, errors)
     return nets
 
 
-def _check_spef_annotation(annotation, where, errors):
+def _check_spef_annotation(annotation, where, expected_counts, errors):
     before = len(errors)
     annotation = annotation if isinstance(annotation, dict) else {}
     annotated = annotation.get("design_nets_annotated")
@@ -699,16 +779,12 @@ def _check_spef_annotation(annotation, where, errors):
             f"{where}: SPEF annotation is incomplete: {annotated!r} of "
             f"{total!r} design nets annotated"
         )
-    spef_annotated = annotation.get("nets_annotated")
-    spef_total = annotation.get("nets_total")
-    if (type(spef_annotated) is not int or type(spef_total) is not int
-            or not 0 < spef_annotated <= spef_total or spef_annotated != annotated):
-        errors.append(
-            f"{where}: SPEF annotation name counts disagree: "
-            f"`nets_annotated` {spef_annotated!r} of `nets_total` {spef_total!r}, "
-            f"`design_nets_annotated` {annotated!r} of `design_nets_total` {total!r}; "
-            "both sides must report the same matched count within their totals"
-        )
+    for field, expected in (expected_counts or {}).items():
+        actual = annotation.get(field)
+        if type(actual) is not int or actual != expected:
+            errors.append(f"{where}: `spef_annotation.{field}` is {actual!r}, "
+                          f"expected {expected} from the *D_NET names in the selected "
+                          f"SPEF and the routed nets in {DEF}")
     warnings = annotation.get("reader_warning_count")
     if type(warnings) is not int or warnings != 0:
         errors.append(f"{where}: `spef_annotation.reader_warning_count` "
@@ -738,7 +814,7 @@ def _check_spef_annotation(annotation, where, errors):
         if annotation.get(field) not in (None, []):
             errors.append(f"{where}: `spef_annotation.{field}` contains "
                           "evidence of incomplete annotation")
-    if len(errors) != before:
+    if expected_counts is None or len(errors) != before:
         return " (incomplete annotation)"
     return f" {annotated}/{total} nets"
 
@@ -770,7 +846,7 @@ def _check_sdf_export(root, sdf, where, errors):
 
 
 def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
-               errors, rows):
+               decoder, errors, rows):
     before = len(errors)
     request = _check_request(root, name, request_rel, budget, errors)
     report = _load(root, report_rel, errors)
@@ -886,6 +962,7 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
         if report.get(key) is not None:
             errors.append(f"{label}: routed DEF cannot use `{key}`")
     spef = request["spef"]
+    spef_counts = None
     if name == STANDALONE:
         if spef is not None:
             errors.append(
@@ -907,7 +984,7 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             if not (root / spef).is_file():
                 errors.append(f"{spef}: the SPEF the request names is missing")
             else:
-                _check_spef_digest(root, spef, errors)
+                spef_counts = _spef_counts(root, spef, decoder.net_names, errors)
             treatment = f"SPEF {posixpath.basename(spef)}"
         source = "spef"
 
@@ -950,7 +1027,8 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             row.update(setup="MISSING", hold="MISSING")
         else:
             deck_hash = _check_corner(root, entry, row, request, source, label,
-                                      run_assumptions_valid, routed_provenance, errors)
+                                      run_assumptions_valid, routed_provenance,
+                                      decoder, spef_counts, errors)
             if corner == NOMINAL_CORNER:
                 nominal_deck_hash = deck_hash
             if deck_hash is not None:
@@ -1003,6 +1081,7 @@ def check_sta_coverage(errors, root=None):
         )
     before = len(errors)
     hashes = _check_pairing(root, errors)
+    decoder = _decoder_route(root, errors)
     pairing_clean = len(errors) == before
     runs = []
     clean = []
@@ -1013,7 +1092,7 @@ def check_sta_coverage(errors, root=None):
         runs.append(_check_run(root, name, request_rel, report_rel,
                                declared["corners"] if declared else None,
                                declared["budget"] if declared else {},
-                               hashes.get(DEF), errors, run_rows))
+                               hashes.get(DEF), decoder, errors, run_rows))
         clean.append(len(errors) == run_before)
         rows.extend(run_rows)
     first = runs[0]["request"] if runs[0] else None
