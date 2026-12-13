@@ -7,15 +7,17 @@ implementation they claim to cover. This check does, from checked-in files
 only (stdlib; no klt, PDK, network or tool run), and fails unless:
 
 - `verification/sta/request.json` declares exactly the 3.3 V-family corner
-  table of DR-0008, and both STA requests carry DR-0008's clock period and
-  I/O delays (the reports omit the I/O delays, so the request is their
+  table of DR-0008, and both STA requests carry DR-0008's clock port, period
+  and I/O delays (the reports omit the I/O delays, so the request is their
   source);
 - the five-corner standalone report holds one row per declared corner with a
   constrained, complete setup and a hold result (no `1e+39` sentinel), and
   the SPEF/SDF report holds one supplemental row at the nominal corner.
-  Each worst path agrees with its aggregate slack;
+  Each worst path agrees with its engine check role and aggregate slack.
+  Both runs identify the same nominal library by digest;
 - both runs use ideal clocks. The standalone run has zero wire RC, and the
-  nominal run records complete SPEF annotation and an SDF export;
+  nominal run records complete annotation with the documented routed SPEF
+  and an SDF export;
 - both reports analysed the committed `layout/pnr/dac_digital.def` (path and
   `provenance.input.content_hash`), and the as-built netlist the functional
   request selects is the one the STA README pairs with that DEF, by content
@@ -53,6 +55,8 @@ RUNS = (
 )
 SPEF = "verification/sta/dac_digital.spef"
 NOMINAL_CORNER = "tt_025C_3v30"
+# DR-0008 defines both I/O delays relative to the decoder's clk edge.
+CLOCK_PORT = "clk"
 INPUTS = (DR, STA_README, DEF, ASBUILT_V, ASBUILT_REQUEST, SPEF) + tuple(
     path for _, request, report in RUNS for path in (request, report)
 )
@@ -65,6 +69,7 @@ PATH_SLACK_TOLERANCE = 1e-4
 COLUMNS = ("run", "corner", "voltage", "setup", "hold", "clock", "io in/out",
            "interconnect")
 CORNER_RE = re.compile(r"^[a-z]{2}_n?\d+C_(\d)v(\d{2})$")
+SHA256_RE = re.compile(r"sha256:[0-9a-f]{64}")
 BUDGET_ROWS = (
     ("clock_period_ns", r"^\|\s*clock period\s*\|\s*(\d+(?:\.\d+)?)\s*ns\b"),
     ("input_delay_ns",
@@ -212,12 +217,16 @@ def _check_request(root, rel, errors):
         "sdf": doc.get("sdf", False),
         "toplevel": doc.get("hdl_toplevel"),
         "geometry_source": doc.get("geometry_source"),
+        "clock_port": constraints.get("clock_port"),
     }
-    for key in CONSTRAINTS:
+    if request["clock_port"] != CLOCK_PORT:
+        errors.append(
+            f"{rel}: `constraints.clock_port` is {request['clock_port']!r}, "
+            f"but DR-0008 defines the I/O budget relative to {CLOCK_PORT!r}"
+        )
+    for key, _ in BUDGET_ROWS:
         request[key] = constraints.get(key)
-        valid = (isinstance(request[key], str) and request[key]
-                 if key == "clock_port" else _number(request[key]))
-        if not valid:
+        if not _number(request[key]):
             errors.append(
                 f"{rel}: `constraints.{key}` is missing or malformed"
             )
@@ -300,6 +309,25 @@ def _check_netlist_selection(root, toplevel, errors):
         )
 
 
+def _check_spef_digest(root, selected, errors):
+    digest = _sha256(root, selected, errors)
+    text = _read(root, STA_README, errors)
+    if text is None:
+        return
+    filename = re.escape(posixpath.basename(SPEF))
+    documented = re.search(
+        rf"\[`{filename}`\]\({filename}\),\s+sha256\s+`([0-9a-f]{{64}})`",
+        text,
+    )
+    if documented is None:
+        errors.append(f"{STA_README}: no documented sha256 for `{SPEF}`")
+    elif digest is not None and digest != documented.group(1):
+        errors.append(
+            f"{selected}: SHA-256 {digest} differs from the routed SPEF digest "
+            f"in {STA_README} ({documented.group(1)})"
+        )
+
+
 def _result(entry, check, where, errors):
     slack_key = "worst_slack_ns" if check == "setup" else "worst_hold_slack_ns"
     path_key = f"worst_{check}_path"
@@ -319,6 +347,13 @@ def _result(entry, check, where, errors):
         errors.append(
             f"{where}: `{path_key}` is missing or not a {check} "
             f"path: {path!r}"
+        )
+        return False
+    role = path.get("engine_check_role")
+    if role != check:
+        errors.append(
+            f"{where}: `{path_key}.engine_check_role` is {role!r}, "
+            f"expected {check!r}"
         )
         return False
     path_slack = path.get("slack_ns")
@@ -364,12 +399,20 @@ def _check_corner(entry, corner, request, source, label, errors):
         )
         constrained = False
     deck = entry.get("deck")
-    deck = deck.get("name") if isinstance(deck, dict) else None
+    deck = deck if isinstance(deck, dict) else {}
+    deck_name = deck.get("name")
     library = request["cell_library"]
-    if deck != f"{library}__{corner}":
+    if deck_name != f"{library}__{corner}":
         errors.append(
-            f"{where}: `deck.name` is {deck!r}, not `{library}__{corner}`"
+            f"{where}: `deck.name` is {deck_name!r}, not `{library}__{corner}`"
         )
+    deck_hash = deck.get("content_hash")
+    if not isinstance(deck_hash, str) or SHA256_RE.fullmatch(deck_hash) is None:
+        errors.append(
+            f"{where}: `deck.content_hash` must record a SHA-256 digest, "
+            f"found {deck_hash!r}"
+        )
+        deck_hash = None
     log = entry.get("engine_log")
     returncode = log.get("returncode") if isinstance(log, dict) else None
     if returncode is not None and returncode != 0:
@@ -386,7 +429,8 @@ def _check_corner(entry, corner, request, source, label, errors):
     nets = _check_corner_artifacts(entry, source, where, errors)
     setup = _result(entry, "setup", where, errors) and constrained
     hold = _result(entry, "hold", where, errors) and constrained
-    return ("ok" if setup else "MISSING", "ok" if hold else "MISSING", nets)
+    return ("ok" if setup else "MISSING", "ok" if hold else "MISSING",
+            nets, deck_hash)
 
 
 def _check_corner_artifacts(entry, source, where, errors):
@@ -411,7 +455,7 @@ def _check_corner_artifacts(entry, source, where, errors):
     path, digest = sdf.get("path"), sdf.get("content_hash")
     if (not isinstance(path, str) or not path.endswith(".sdf")
             or not isinstance(digest, str)
-            or re.fullmatch(r"sha256:[0-9a-f]{64}", digest) is None):
+            or SHA256_RE.fullmatch(digest) is None):
         errors.append(f"{where}: SDF export must record its path and SHA-256")
     return f" {annotated}/{total} nets" if type(annotated) is int else ""
 
@@ -543,6 +587,8 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
                 )
             if not (root / spef).is_file():
                 errors.append(f"{spef}: the SPEF the request names is missing")
+            else:
+                _check_spef_digest(root, spef, errors)
             treatment = f"SPEF {posixpath.basename(spef)}"
         source = "spef"
 
@@ -564,6 +610,7 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             errors.append(
                 f"{label} corner {corner!r} is not declared by {request_rel}"
             )
+    nominal_deck_hash = None
     for corner in corners:
         row = {"run": name, "corner": corner, "voltage": voltage(corner),
                "clock": clock_text, "io in/out": io_text}
@@ -575,14 +622,17 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
             row.update(setup="MISSING", hold="MISSING",
                        interconnect=treatment)
         else:
-            setup, hold, nets = _check_corner(
+            setup, hold, nets, deck_hash = _check_corner(
                 entry, corner, request, source, label, errors)
+            if corner == NOMINAL_CORNER:
+                nominal_deck_hash = deck_hash
             row.update(setup=setup, hold=hold, interconnect=treatment + nets)
         rows.append(row)
 
     uncertainty = report.get("clock_uncertainty")
     return {"request": request, "rel": report_rel,
             "engine": (report.get("engine"), report.get("engine_version")),
+            "nominal_deck_hash": nominal_deck_hash,
             "clock": (report.get("clock_mode"),
                       uncertainty.get("applied") if isinstance(
                           uncertainty, dict) else None)}
@@ -664,6 +714,15 @@ def check_sta_coverage(errors, root=None):
                 f"clock_uncertainty.applied {runs[1]['clock'][1]!r}; the "
                 f"standalone report has {runs[0]['clock'][0]!r} with "
                 f"{runs[0]['clock'][1]!r}"
+            )
+        standalone_deck = runs[0]["nominal_deck_hash"]
+        supplemental_deck = runs[1]["nominal_deck_hash"]
+        if (standalone_deck is not None and supplemental_deck is not None
+                and standalone_deck != supplemental_deck):
+            errors.append(
+                f"{RUNS[1][2]}: nominal corner {NOMINAL_CORNER!r} "
+                f"`deck.content_hash` is {supplemental_deck}, but "
+                f"{RUNS[0][2]} records {standalone_deck}"
             )
     shared_clean = (declaration_clean and pairing_clean and netlist_clean
                     and len(errors) == run_before)

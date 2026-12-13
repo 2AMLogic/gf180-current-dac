@@ -244,6 +244,28 @@ class MissingResults(ScratchTree):
 
 
 class InconsistentAssumptions(ScratchTree):
+    def test_worst_path_engine_role_must_match_its_check(self):
+        for report, run in ((REPORT, "standalone"), (SDF_REPORT, "spef/sdf")):
+            for check, wrong_role in (("setup", "hold"), ("hold", "setup")):
+                with self.subTest(report=report, check=check):
+                    shutil.copyfile(ROOT / report, self.tmp / report)
+                    path_key = f"worst_{check}_path"
+                    edit_json(
+                        self.tmp, report,
+                        lambda d: corner_of(d, CORNERS[0])[path_key].update(
+                            engine_check_role=wrong_role),
+                    )
+                    errors, rows, out = run_check(self.tmp)
+                    self.assertTrue(any(
+                        report in e and CORNERS[0] in e
+                        and f"{path_key}.engine_check_role" in e
+                        for e in errors), errors)
+                    row = next(r for r in rows
+                               if r["run"] == run and r["corner"] == CORNERS[0])
+                    self.assertEqual(row[check], "MISSING")
+                    self.assertNotIn(f"ok     {run} run:", out)
+            shutil.copyfile(ROOT / report, self.tmp / report)
+
     def test_worst_path_slack_must_agree_with_the_aggregate(self):
         cases = (
             ("setup", 3.48558, True, "worst_slack_ns"),
@@ -327,6 +349,23 @@ class InconsistentAssumptions(ScratchTree):
         self.assertIn(REPORT, errors[0])
         self.assertIn("8.0", errors[0])
         self.assertIn("10.0", errors[0])
+
+    def test_agreeing_records_must_use_the_dr0008_clock_port(self):
+        def change_target(doc):
+            doc["clock_targets"]["clocks"][0]["port"] = "din[0]"
+
+        for request in (REQUEST, SDF_REQUEST):
+            edit_json(self.tmp, request, lambda d: d["constraints"].update(
+                clock_port="din[0]"))
+        edit_json(self.tmp, SDF_REPORT, change_target)
+        errors, _, out = run_check(self.tmp)
+        for request in (REQUEST, SDF_REQUEST):
+            self.assertTrue(any(
+                e.startswith(f"{request}:") and "constraints.clock_port" in e
+                and "din[0]" in e and "DR-0008" in e and "'clk'" in e
+                for e in errors), errors)
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
 
     def test_clock_omitted_by_a_report_comes_from_its_request(self):
         # The layout-pin standalone report records no `clock_targets`; the
@@ -479,6 +518,27 @@ class InconsistentAssumptions(ScratchTree):
         self.assertIn("verification/sta/dac_digital.spef", errors[0])
         self.assertIn("missing", errors[0])
 
+    def test_substituted_spef_fails_against_the_documented_digest(self):
+        (self.tmp / cov.SPEF).write_bytes(b"")
+        errors, _, out = run_check(self.tmp)
+        empty_digest = hashlib.sha256(b"").hexdigest()
+        self.assertTrue(any(
+            e.startswith(f"{cov.SPEF}:") and empty_digest in e and STA_README in e
+            for e in errors), errors)
+        self.assertIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_missing_documented_spef_digest_fails(self):
+        path = self.tmp / STA_README
+        spef_digest = hashlib.sha256((self.tmp / cov.SPEF).read_bytes()).hexdigest()
+        path.write_text(path.read_text().replace(spef_digest, "unrecorded"))
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(
+            e.startswith(f"{STA_README}:") and "dac_digital.spef" in e
+            and "sha256" in e for e in errors), errors)
+        self.assertIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
     def test_spef_path_must_be_relative_to_the_request(self):
         absolute = str(ROOT / "verification/sta/dac_digital.spef")
         edit_json(self.tmp, SDF_REQUEST, lambda d: d.update(spef=absolute))
@@ -521,6 +581,32 @@ class InconsistentAssumptions(ScratchTree):
         self.assertIn("'ss_125C_3v00'", errors[0])
         self.assertIn("gf180mcu_fd_sc_mcu7t5v0__ss_125C_3v00", errors[0])
         self.assertIn("gf180mcu_fd_sc_mcu7t5v0__ss_n40C_3v00", errors[0])
+
+    def test_nominal_corner_deck_digest_must_agree_across_runs(self):
+        standalone = json.loads((self.tmp / REPORT).read_text())
+        slow_digest = corner_of(standalone, "ss_125C_3v00")["deck"]["content_hash"]
+        nominal_digest = corner_of(standalone, CORNERS[0])["deck"]["content_hash"]
+        edit_json(self.tmp, SDF_REPORT, lambda d: corner_of(
+            d, CORNERS[0])["deck"].update(content_hash=slow_digest))
+        errors, _, out = run_check(self.tmp)
+        self.assertTrue(any(
+            REPORT in e and SDF_REPORT in e and CORNERS[0] in e
+            and "deck.content_hash" in e and slow_digest in e and nominal_digest in e
+            for e in errors), errors)
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
+
+    def test_nominal_corner_decks_must_record_a_digest(self):
+        for report in (REPORT, SDF_REPORT):
+            edit_json(self.tmp, report, lambda d: corner_of(
+                d, CORNERS[0])["deck"].pop("content_hash"))
+        errors, _, out = run_check(self.tmp)
+        for report in (REPORT, SDF_REPORT):
+            self.assertTrue(any(
+                e.startswith(f"{report}:") and CORNERS[0] in e
+                and "deck.content_hash" in e for e in errors), errors)
+        self.assertNotIn("ok     standalone run:", out)
+        self.assertNotIn("ok     spef/sdf run:", out)
 
     def test_spef_sdf_request_must_stay_single_corner(self):
         edit_json(self.tmp, SDF_REQUEST, lambda d: d["pdk"].__setitem__(

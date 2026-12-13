@@ -207,21 +207,27 @@ What each row rests on:
   `constrained`, `constraint_completeness` is `complete` with no
   unconstrained endpoint and no unclocked register, and the worst setup and
   worst hold slacks and the corresponding path slacks are finite and below
-  the unconstrained sentinel in magnitude. Each path must report
-  `consistent_with_aggregate: true` and agree with its aggregate within
-  the STA tool's 1e-4 ns tolerance. A missing or duplicated corner row fails.
+  the unconstrained sentinel in magnitude. Each path's `engine_check_role`
+  must match its setup or hold check. The path must report
+  `consistent_with_aggregate: true` and agree with its aggregate within the
+  STA tool's 1e-4 ns tolerance. A missing or duplicated corner row fails.
 - **Voltage.** Read from the corner name and tied to the library by
-  `deck.name` (`gf180mcu_fd_sc_mcu7t5v0__<corner>`).
+  `deck.name` (`gf180mcu_fd_sc_mcu7t5v0__<corner>`). Each row records a
+  SHA-256 library digest, and the nominal corner's digest must agree
+  across both reports.
 - **Clock and I/O.** Both reports must record an ideal clock. Each request
   supplies the I/O delays and, when the report omits the clock target, the
-  clock port and period marked `(request)` in the table. A reported clock
-  target must match its request. The runs share DR-0008's constraints, DEF,
-  toplevel, cell library and engine.
+  clock port and period marked `(request)` in the table. Both requests must
+  use the `clk` port named by DR-0008, and a reported clock target must match
+  its request. The runs share DR-0008's constraints, DEF, toplevel, cell
+  library and engine.
 - **Interconnect and SDF.** The standalone run must show zero wire RC,
   with no SPEF input, wire-load model or SDF export and a
   `parasitics_source` of `none`. The SPEF/SDF run must annotate every design
-  net using the SPEF named in its request. The request enables SDF export
-  and the report records the export's path and digest.
+  net using the SPEF named in its request. The selected SPEF must match the
+  SHA-256 documented under [Post-route SDF export](#post-route-sdf-export-sdfrequestjson).
+  The request enables SDF export and the report records the export's path
+  and digest.
 - **Implementation.** Both reports' `def_path` must be the committed
   `layout/pnr/dac_digital.def` and their `provenance.input.content_hash` its
   SHA-256. The as-built netlist that
