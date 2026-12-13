@@ -253,6 +253,26 @@ class MissingResults(ScratchTree):
         self.assertIn("2 times", errors[0])
         self.assertIn("duplicate", errors[0])
 
+    def test_duplicate_corner_coverage_is_ambiguous_in_either_order(self):
+        for report, run, corner in ((REPORT, "standalone", "ss_125C_3v00"),
+                                    (SDF_REPORT, "spef/sdf", CORNERS[0])):
+            original = json.loads((ROOT / report).read_text())
+            complete = corner_of(original, corner)
+            incomplete = dict(complete)
+            del incomplete["worst_hold_path"]
+            other_rows = [r for r in original["corners"] if r["corner"] != corner]
+            for pair in ((complete, incomplete), (incomplete, complete)):
+                with self.subTest(run=run, complete_first=pair[0] is complete):
+                    original["corners"] = [*other_rows, *pair]
+                    (self.tmp / report).write_text(json.dumps(original))
+                    errors, rows, out = run_check(self.tmp)
+                    self.assertTrue(any(corner in e and "duplicate" in e for e in errors), errors)
+                    uncovered = [(r["run"], r["corner"], r["setup"], r["hold"]) for r in rows
+                                 if (r["setup"], r["hold"]) != ("ok", "ok")]
+                    self.assertEqual(uncovered, [(run, corner, "AMBIGUOUS", "AMBIGUOUS")])
+                    self.assertNotIn(f"ok     {run} run:", out)
+            shutil.copyfile(ROOT / report, self.tmp / report)
+
 
 class InconsistentAssumptions(ScratchTree):
     def test_registered_output_paths_earn_setup_and_hold_coverage(self):
@@ -888,6 +908,28 @@ class InconsistentAssumptions(ScratchTree):
                 self.assertEqual((row["setup"], row["hold"]), ("MISSING", "MISSING"))
                 self.assertNotIn("ok     spef/sdf run:", out)
                 self.assertIn("ok     standalone run:", out)
+
+    def test_corner_interconnect_sweep_conflicts_with_fixed_requests(self):
+        other = "verification/sta/other.spef"
+        path = {"path": other, "scope": "repo"}
+        for report, run, corner in ((SDF_REPORT, "spef/sdf", CORNERS[0]),
+                                    (REPORT, "standalone", "ss_125C_3v00")):
+            for fields in ({"spef_path": path, "interconnect_corner": "max"},
+                           {"spef_path": path}, {"interconnect_corner": "min"}):
+                with self.subTest(run=run, fields=fields):
+                    shutil.copyfile(ROOT / report, self.tmp / report)
+                    edit_json(self.tmp, report, lambda d: corner_of(d, corner).update(fields))
+                    errors, rows, out = run_check(self.tmp)
+                    self.assertEqual(len(errors), 1, errors)
+                    self.assertIn(corner, errors[0])
+                    self.assertIn(cov.SPEF if run == "spef/sdf" else "no SPEF", errors[0])
+                    if "spef_path" in fields:
+                        self.assertIn(other, errors[0])
+                    row = next(r for r in rows if r["run"] == run and r["corner"] == corner)
+                    self.assertEqual((row["setup"], row["hold"]), ("MISSING", "MISSING"))
+                    self.assertNotIn("182/182", row["interconnect"])
+                    self.assertNotIn(f"ok     {run} run:", out)
+            shutil.copyfile(ROOT / report, self.tmp / report)
 
     def test_report_sdf_digest_must_match_retained_export(self):
         def use_def_digest(doc):

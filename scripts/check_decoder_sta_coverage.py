@@ -744,8 +744,17 @@ def _check_corner(root, entry, row, request, source, label, run_valid,
             f"{parasitics!r}, expected {source!r} for the run's "
             "interconnect treatment"
         )
-    row["interconnect"] += _check_corner_artifacts(root, entry, source, where,
-                                                   spef_counts, errors)
+    annotation = _check_corner_artifacts(root, entry, source, where, spef_counts, errors)
+    # KLT emits these per-row fields only for an interconnect sweep.
+    sweep_fields = {key: entry[key] for key in ("interconnect_corner", "spef_path")
+                    if key in entry}
+    if sweep_fields:
+        expected = request["spef"] or "no SPEF"
+        errors.append(f"{where}: interconnect sweep fields {sweep_fields!r} conflict "
+                      f"with the request, which selects {expected}")
+        row["interconnect"] = "unexpected interconnect sweep"
+    else:
+        row["interconnect"] += annotation
     valid_corner = run_valid and len(errors) == before
     setup = _result(entry, "setup", where, decoder, errors) and valid_corner
     hold = _result(entry, "hold", where, decoder, errors) and valid_corner
@@ -1019,14 +1028,16 @@ def _check_run(root, name, request_rel, report_rel, declared, budget, def_hash,
         row = {"run": name, "corner": corner, "voltage": voltage(corner),
                "clock": clock_text, "io in/out": request["io_text"],
                "interconnect": treatment}
-        entry = by_corner.get(corner, [None])[0]
-        if entry is None:
+        matches = by_corner.get(corner, [])
+        if not matches:
             errors.append(
                 f"{label} corner {corner!r} has no row in the report (missing)"
             )
             row.update(setup="MISSING", hold="MISSING")
+        elif len(matches) > 1:
+            row.update(setup="AMBIGUOUS", hold="AMBIGUOUS")
         else:
-            deck_hash = _check_corner(root, entry, row, request, source, label,
+            deck_hash = _check_corner(root, matches[0], row, request, source, label,
                                       run_assumptions_valid, routed_provenance,
                                       decoder, spef_counts, errors)
             if corner == NOMINAL_CORNER:

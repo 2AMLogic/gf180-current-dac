@@ -218,8 +218,8 @@ What each row rests on:
   start at the flop that drives the named decoder output.
   Each path's setup or hold check type must match its engine role. The path
   must report `consistent_with_aggregate: true` and agree with its aggregate
-  within the STA tool's 1e-4 ns tolerance. A missing or duplicated corner
-  row fails.
+  within the STA tool's 1e-4 ns tolerance. A missing corner row fails. If a
+  report repeats a corner, both setup and hold are marked `AMBIGUOUS`.
 - **Voltage.** Read from the corner name and tied to the library by
   `deck.name` (`gf180mcu_fd_sc_mcu7t5v0__<corner>`). Each row records a
   SHA-256 library digest. Both nominal rows must match the deck name
@@ -247,7 +247,9 @@ What each row rests on:
 - **Interconnect and SDF.** The standalone run must show zero wire RC,
   with no SPEF input, wire-load model or SDF export and a
   `parasitics_source` of `none`. The SPEF/SDF run must annotate every design
-  net using the SPEF named in its request. The checker counts distinct
+  net using the SPEF named in its request. Neither request selects an
+  interconnect sweep. A row carrying a sweep's `interconnect_corner` or
+  `spef_path` field loses setup and hold coverage. The checker counts distinct
   `*D_NET` names in that file and net names in the routed DEF, including
   special nets. Both `nets_annotated` and `design_nets_annotated` must
   equal the number of names shared by those files. Extra SPEF names count
