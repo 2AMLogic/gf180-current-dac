@@ -4,6 +4,19 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 
 ## Entries
 
+## Archives
+
+- [2026-10](work_log/WORK_LOG_2026-10.md)
+
+### 2026-12-17
+
+- **PR #255**: Bump Repo Skills 0.26.1 -> 0.29.20
+
+### 2026-12-16
+
+- **PR #254**: chore(loom): resync installed Loom to v0.20.144
+- **PR #252**: chore(loom): resync installed Loom to v0.20.136
+
 ### 2026-12-13
 
 - **PR #250**: feat: check decoder STA records against the DR-0008 corner list
@@ -257,11 +270,3 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 - **PR #13**: docs(spec): tabulate pinned sibling interfaces, add proposed record revision notes
 - **PR #12**: docs(spec): add DR-0003 gradient review and unrun sensitivity plan
 - **PR #11**: docs(spec): add classed requirements and source table with structural check
-
-### 2026-10-17
-
-- **PR #9**: feat(spec): propose target spec, sizing model and decision records
-- **PR #8**: feat(sim): pin gf180mcuD toolchain and add cold-run corner and Monte Carlo smoke
-- **PR #1**: chore(loom): Install Loom 0.19.1181
-- **Issue #5** (closed): Behavioural reference model: INL/DNL, yield and switching-sequence gradient cancellation for a segmented array
-- **Issue #3** (closed): PDK and simulator bring-up: pin gf180mcu and commit an ngspice smoke run
