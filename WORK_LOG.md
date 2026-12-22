@@ -8,6 +8,10 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 
 - [2026-10](work_log/WORK_LOG_2026-10.md)
 
+### 2026-12-22
+
+- **PR #257**: chore(loom): resync installed Loom to v0.20.164
+
 ### 2026-12-17
 
 - **PR #255**: Bump Repo Skills 0.26.1 -> 0.29.20
@@ -260,13 +264,3 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 - **PR #7**: ci: add repo checks, graded klt signoff manifest and README Reproduce section
 - **Issue #4** (closed): Repo hygiene and CI (T1 item 10): real CI checks, a graded klt signoff manifest, README spec-issue fix
 
-### 2026-10-21
-
-- **PR #17**: Bump Repo Skills 0.24.3 -> 0.24.7
-
-### 2026-10-20
-
-- **PR #14**: docs(spec): add bounded validation plan and pending review record
-- **PR #13**: docs(spec): tabulate pinned sibling interfaces, add proposed record revision notes
-- **PR #12**: docs(spec): add DR-0003 gradient review and unrun sensitivity plan
-- **PR #11**: docs(spec): add classed requirements and source table with structural check
