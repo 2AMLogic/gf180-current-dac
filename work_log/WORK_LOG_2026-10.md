@@ -2,6 +2,13 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-24
+
+- **PR #26**: ci: run harness and spec tests in check_ci.py, drop inert hooks
+- **Issue #24** (closed): Replace inert selftest/schema hooks in check_ci.py with the real test runs
+- **PR #7**: ci: add repo checks, graded klt signoff manifest and README Reproduce section
+- **Issue #4** (closed): Repo hygiene and CI (T1 item 10): real CI checks, a graded klt signoff manifest, README spec-issue fix
+
 ### 2026-10-21
 
 - **PR #17**: Bump Repo Skills 0.24.3 -> 0.24.7
