@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import math
 import random
 import sys
@@ -82,7 +83,17 @@ SEED = 20261017
 SIGMA_SOURCE = 0.005  # budget for the current-source device alone (spec row)
 
 # --- Output stage
-IFS = 2.0e-3  # full-scale current per output, A
+# Reference input and mirror ratio (decision record 0011): 20 uA into 10 unit
+# devices, so the unit current is 2.0 uA and full scale is 2^N - 1 units.
+IREF = 20e-6  # A
+MIRROR_UNITS = 10
+IU = IREF / MIRROR_UNITS  # nominal unit-cell current, A
+IFS = IU * N_LIVE_UNITS  # full-scale current per output, A
+
+# Simulated unit-device gm/Id over PVT (sim/unit-gmid/, decision record 0011).
+# Pinned by name: a newer record does not silently resize the array.
+GMID_RECORD = (HERE.parent.parent / "sim" / "unit-gmid" / "records"
+               / "20261224-074209-corners.json")
 RL = 50.0  # ohm per output, to the supply rail
 F_NYQ_FRAC = 0.45  # "near Nyquist" test tone, fraction of fs
 
@@ -113,6 +124,13 @@ def min_area(flavor: str, vov: float, sig_target: float) -> tuple[float, float]:
     coef = (2.0 / vov * 0.7071 * par_vth) ** 2 + (0.7071 * par_k) ** 2
     area_um2 = coef / sig_target**2
     return area_um2, math.sqrt(area_um2)
+
+
+def worst_gmid(name: str) -> tuple[float, str]:
+    """Largest value of one gm/Id measurement over the recorded corners."""
+    corners = json.loads(GMID_RECORD.read_text())["corners"]
+    return max((m["value"], c["corner_id"]) for c in corners
+               for m in c["measurements"] if m["name"] == name)
 
 
 def inl_dnl_samples(nbits, ubits, bbits, sig_u, n, rng, grad, seq):
@@ -322,8 +340,9 @@ def main() -> int:
     w("modelled here; the spec lists them as open items.")
     w("")
     w("sigma_I/I = sqrt((2/Vov * sigma_Vth)^2 + sigma_K^2); square-law")
-    w("gm/Id = 2/Vov, which overstates gm/Id for short channels, so it is")
-    w("conservative on the Vth term. Required Leff*Weff, per unit cell:")
+    w("gm/Id = 2/Vov. This is a room-temperature, strong-inversion estimate for")
+    w("comparing flavors and Vov. It is NOT the area floor: the simulated gm/Id")
+    w("is higher when cold, see section 4a. Estimated Leff*Weff, per unit cell:")
     w("")
     w("| device | Vov [V] | Leff*Weff min [um^2] | e.g. square Leff=Weff [um] |")
     w("|---|---|---|---|")
@@ -334,12 +353,42 @@ def main() -> int:
             areas[(fl, vov)] = a
             w(f"| {fl} | {vov} | {a:.2f} | {s:.2f} |")
     w("")
-    iu = IFS / N_LIVE_UNITS
-    w(f"Unit current Iu = Ifs / (2^N - 1) = {IFS*1e3:.1f} mA / {N_LIVE_UNITS} = {iu*1e6:.3f} uA.")
-    a_pick = areas[("nfet_03v3", 0.4)]
-    w(f"Array gate area at nfet_03v3, Vov = 0.4 V: {N_LIVE_UNITS} x {a_pick:.2f} um^2 = "
-      f"{N_LIVE_UNITS*a_pick:.0f} um^2 = {N_LIVE_UNITS*a_pick*1e-6:.4f} mm^2 of effective gate")
-    w("area (layout area is several times this; not estimated here).")
+    w(f"Unit current Iu = {IREF*1e6:.0f} uA / {MIRROR_UNITS} = {IU*1e6:.3f} uA; "
+      f"Ifs = {N_LIVE_UNITS} x Iu = {IFS*1e3:.3f} mA.")
+    w("")
+
+    w("## 4a. Area floor at the worst simulated corner")
+    w("")
+    w(f"gm/Id from `{GMID_RECORD.relative_to(HERE.parent.parent).as_posix()}`")
+    w("(SPICE, diode-connected unit device, five process corners x -40/27/125 C,")
+    w("at the unit current of the minimum full scale, 1.8 mA / 1023). The area")
+    w("is then computed with the PDK mismatch coefficients; it is not a")
+    w("mismatch Monte Carlo.")
+    w("")
+    w("| device | W/L [um] | worst gm/Id [1/V] | corner | Leff*Weff min for "
+      f"{sig_unit*100:.2f} % [um^2] |")
+    w("|---|---|---|---|---|")
+    floors = {}
+    for dev, fl in (("n", "nfet_03v3"), ("p", "pfet_03v3")):
+        for geo, wl in (("a", "2.6/10.3"), ("b", "2.3/11.2")):
+            g, corner = worst_gmid(f"gmid_{dev}{geo}min")
+            par_vth, par_k, _, _ = PDK_MM[fl]
+            a = ((g * 0.7071 * par_vth) ** 2
+                 + (0.7071 * par_k) ** 2) / sig_unit ** 2
+            floors[(fl, geo)] = (a, g)
+            w(f"| {fl} | {wl} | {g:.3f} | {corner} | {a:.2f} |")
+    a_pick, g_pick = floors[("nfet_03v3", "a")]
+    w("")
+    w(f"Spec floor (nfet_03v3, W/L <= 2.6/10.3): {a_pick:.2f} um^2. Array gate area: "
+      f"{N_LIVE_UNITS} x {a_pick:.2f} um^2 = {N_LIVE_UNITS*a_pick:.0f} um^2 = "
+      f"{N_LIVE_UNITS*a_pick*1e-6:.4f} mm^2 of effective gate area (layout area")
+    w("is several times this; not estimated here).")
+    drawn = (2.6 + 0.1) * (10.3 - 0.15)
+    sk = 0.7071 * PDK_MM["nfet_03v3"][1]
+    sv = 0.7071 * PDK_MM["nfet_03v3"][0]
+    w(f"The cell drawn under decision record 0006 has Leff*Weff = {drawn:.2f} um^2, "
+      f"which is {100*math.hypot(g_pick*sv, sk)/math.sqrt(drawn):.2f} % sigma")
+    w("at the same corner.")
     w("")
     w("Each unit must be a separate subcircuit instance in Monte Carlo: the")
     w("PDK draws delvto/mulu0 once per instance, so `m=N` on one instance gives")
@@ -354,7 +403,7 @@ def main() -> int:
     w("x = code/(2^N-1), eps = RL / Z_T, Z_T = Zu / (2^N-1) (all cells on).")
     w("HD2 = eps/4, so SFDR = 20*log10(4/eps).")
     w("")
-    w(f"RL = {RL:.0f} ohm per output, Ifs = {IFS*1e3:.1f} mA per output.")
+    w(f"RL = {RL:.0f} ohm per output, Ifs = {IFS*1e3:.3f} mA per output.")
     w("")
     w("| Tier | SFDR [dBc] | eps max | Z_T min [kohm] | Zu min per unit [Mohm] | f_tone [MHz] | max code-dependent output C [fF] |")
     w("|---|---|---|---|---|---|---|")
@@ -375,7 +424,7 @@ def main() -> int:
     w("## 6. Power budget (arithmetic, not a simulation)")
     w("")
     vdd = 3.3
-    w(f"Output stage at full scale: Ifs x VDD = {IFS*1e3:.1f} mA x {vdd} V = "
+    w(f"Output stage at full scale: Ifs x VDD = {IFS*1e3:.3f} mA x {vdd} V = "
       f"{IFS*vdd*1e3:.2f} mW (complementary pair carries Ifs at all codes).")
     w("Bias, drivers and decoder are budgeted in the spec, not derived here.")
     w("")

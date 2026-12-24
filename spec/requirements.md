@@ -66,11 +66,11 @@ quoted from `target-spec.md`; nothing here changes them.
 | R6 | INL yield at sizing point | 99.92 % | model output | none, provisional. Assumed-model yield (10,000 samples, seed 20261017, assumed gradient of DR-0003); not demonstrated chip yield and not a full-array SPICE Monte Carlo |
 | R7 | Unit output impedance | >= 12.8 Mohm | model output | none, provisional. First-order single-ended bound for 60 dBc into 50 ohm (`target-spec.md` section 5); S5 not retrieved |
 | R8 | Code-dependent output capacitance | <= 283 fF per output | model output | none, provisional. Same first-order model as R7 |
-| R9 | Full-scale current | 2.0 mA typ (1.8 to 2.2 mA) | design choice | S1. Within the 2-20 mA range of a commercial part, at its low end; chosen for the 50 ohm, +/-100 mV swing and for power, not required by any source |
+| R9 | Full-scale current | 2.05 mA typ (1.8 to 2.2 mA) | design choice | S1. Within the 2-20 mA range of a commercial part, at its low end; chosen for the 50 ohm, +/-100 mV swing and for power, not required by any source |
 | R10 | Output load | 50 ohm | design choice | none, provisional |
 | R11 | Supply and device flavor | 3.3 V -/+10 %, 3.3 V devices | design choice | none, provisional. DR-0002; the node's device set bounds the choice, no application imposes it |
-| R12 | Power at full scale, 100 MS/s | 25 mW typ, 30 mW max | provisional budget | none, provisional. Output stage alone is 2 mA x 3.3 V = 6.6 mW; the rest has no schematic. S2 reports 10 mW at 1.2 V and S1 170 mW at 5 V, neither comparable |
-| R13 | Reference current input | 20 uA typ (18 to 22 uA), mirrored 100:1 | provisional budget | none, provisional. Interface to `gf180-bandgap` tabulated against the pinned commit in [`interface-evidence.md`](interface-evidence.md); it shows a common-mode conflict (I10) and an unaccounted 10 uA opamp bias (I9) |
+| R12 | Power at full scale, 100 MS/s | 25 mW typ, 30 mW max | provisional budget | none, provisional. Output stage alone is 2.046 mA x 3.3 V = 6.75 mW; the rest has no schematic. S2 reports 10 mW at 1.2 V and S1 170 mW at 5 V, neither comparable |
+| R13 | Reference current input | 20 uA typ (19 to 21 uA), mirrored 1023:10, external +/-1 % resistor (DR-0011) | provisional budget | none, provisional. Interface to `gf180-bandgap` tabulated against the pinned commit in [`interface-evidence.md`](interface-evidence.md); it shows a common-mode conflict (I10) and an unaccounted 10 uA opamp bias (I9) |
 | R14 | Code-dependent noise, PSRR, reference loading, common-mode and output drive | no value | provisional budget | none, provisional. Unresolved; carried as open items, see section 4 |
 
 ## 4. What stays unresolved

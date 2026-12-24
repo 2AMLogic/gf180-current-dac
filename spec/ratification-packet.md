@@ -19,6 +19,30 @@ All are `proposed` as of this packet.
 | DR-0003 | [`decision-records/0003-gradient-amplitude-assumption.md`](decision-records/0003-gradient-amplitude-assumption.md) | proposed |
 | DR-0004 | [`decision-records/0004-reference-source-gf180-bandgap.md`](decision-records/0004-reference-source-gf180-bandgap.md) | proposed |
 | DR-0005 | [`decision-records/0005-bias-loop-amplifier-gf180-opamp.md`](decision-records/0005-bias-loop-amplifier-gf180-opamp.md) | proposed |
+| DR-0006 | [`decision-records/0006-analog-schematic-sizing-assumptions.md`](decision-records/0006-analog-schematic-sizing-assumptions.md) | proposed |
+| DR-0007 | [`decision-records/0007-analog-layout-assumptions.md`](decision-records/0007-analog-layout-assumptions.md) | proposed |
+| DR-0008 | [`decision-records/0008-digital-io-timing-budget.md`](decision-records/0008-digital-io-timing-budget.md) | proposed |
+| DR-0009 | [`decision-records/0009-layout-pin-and-primitive-reproducibility.md`](decision-records/0009-layout-pin-and-primitive-reproducibility.md) | proposed |
+| DR-0010 | [`decision-records/0010-signoff-tiers-doc-from-pinned-klt.md`](decision-records/0010-signoff-tiers-doc-from-pinned-klt.md) | proposed |
+| DR-0011 | [`decision-records/0011-reference-budget-and-worst-corner-mismatch.md`](decision-records/0011-reference-budget-and-worst-corner-mismatch.md) | proposed |
+
+DR-0006 to DR-0010 cover implementation choices (schematic sizing, layout,
+digital timing budget, tool pins, signoff checklist). DR-0011 carries spec
+content: the reference and full-scale budget and the mismatch bound.
+
+## Open for the operator
+
+- **Output polarity.** The spec leaves the cell polarity, and so the load
+  return rail, to the cell schematic ([`target-spec.md`](target-spec.md) rows
+  "Output load" and "Output compliance", section 7). DR-0006, still proposed,
+  assumes an n-type sink with the loads to the positive rail. Ratifying the
+  spec without DR-0006 leaves this open.
+
+## Known gaps at this head
+
+- Rows that are targets without demonstration: see the disposition table in
+  DR-0001.
+- The drawn unit cell is below the area floor of DR-0011.
 
 ## Spec rows under review
 
@@ -53,6 +77,8 @@ section 1, by name:
 | [`interface-evidence.md`](interface-evidence.md) | what the pinned `gf180-bandgap` and `gf180-opamp` expose (DR-0004, DR-0005) |
 | [`validation-plan.md`](validation-plan.md) | bounded, unrun validation items; each needs separate authorization |
 | [`sizing/`](sizing/) | sizing model, its generated output, and the instance-independence probe |
+| [`../sim/unit-gmid/`](../sim/unit-gmid/) | simulated unit-device gm/Id over process and temperature (DR-0011) |
+| [`../verification/sta/`](../verification/sta/) | provisional digital static timing |
 
 ## Review record
 
@@ -65,7 +91,9 @@ this packet, by `ratify-key.sh` from the `2AMLogic/2am` checkout.
 
 Not done by this packet; listed so the edit set is explicit.
 
-- The `- **Status**:` line of each of DR-0001..DR-0005 (`proposed` to `ratified`).
+- The `- **Status**:` line (`proposed` to `ratified`) of DR-0001..DR-0005 and
+  DR-0011, and of whichever of DR-0006..DR-0010 the operator ratifies in the
+  same act.
 - The PROPOSED marker in [`README.md`](README.md) (line 4) and in the
   repository `README.md` target specification heading.
 - The outcome fields of [`reviews/0001-engineering-and-market.md`](reviews/0001-engineering-and-market.md).
