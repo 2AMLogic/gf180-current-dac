@@ -28,7 +28,7 @@ initial tolerance and temperature drift over -40 to +125 C.
 **Mirror ratio: 1023:10 = 102.3** (10 unit devices in the diode stack), as
 DR-0006 already draws. Nominal full scale is 2.046 mA.
 
-**Reference input row: 20 uA +/-5 %** (was +/-10 %). Linear worst case:
+**Reference input row: 20 uA +/-5 %** (was +/-10 %). Linear worst case (a straight sum, not RSS):
 
 | Term | Size | Source |
 |---|---|---|
