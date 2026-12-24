@@ -3,15 +3,36 @@
   "kind": "generic",
   "status": "pass",
   "t1_item": 9,
-  "summary": "T1 item 9 (Testbenches shipped): 10/10 attestation checks passed (klt signoff --attest)",
+  "summary": "T1 item 9 (Testbenches shipped): 15/15 attestation checks passed (klt signoff --attest)",
   "source": "attest/item9.json",
   "attestation": {
     "producer": "klt signoff --attest",
     "inventory_schema_version": 1,
     "hash_algorithm": "sha256-raw-bytes",
-    "check_count": 10,
-    "passed_count": 10,
+    "check_count": 15,
+    "passed_count": 15,
     "checks": [
+      {
+        "check": "present",
+        "role": "testbench",
+        "path": "sim/mirror/mirror.spice",
+        "passed": true,
+        "content_hash": "sha256:d4c3e05f38a47f0400bc3e341cb4a2c90a589c307029893035161891086885fb"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
+        "path": "sim/mirror/request-single.json",
+        "passed": true,
+        "content_hash": "sha256:d300c10a67b6678e456fa86bb327ae58d5d2c23688c235ddcb99d0ba31daf427"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
+        "path": "sim/mirror/request.json",
+        "passed": true,
+        "content_hash": "sha256:027f1f9f5d5e49e240cc0b687306109273c6b046c69f22364114093a6c3d8289"
+      },
       {
         "check": "present",
         "role": "testbench",
@@ -43,6 +64,20 @@
       {
         "check": "present",
         "role": "testbench",
+        "path": "sim/unit-gmid/gmid.spice",
+        "passed": true,
+        "content_hash": "sha256:e63f99ee3d26f20560a9650b2dfdfeedb2478ea0e88b219babdec8d692eebc9a"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
+        "path": "sim/unit-gmid/request.json",
+        "passed": true,
+        "content_hash": "sha256:b5473b3d1bfa84107db0c389493b75d388761423236864a19e5ddfad752313f1"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
         "path": "spec/sizing/probe/instance_inst.sp",
         "passed": true,
         "content_hash": "sha256:dce89e0846309adc008f5210fffe545a5e1f693579c2c764da10290453b9409c"
@@ -59,7 +94,7 @@
         "role": "testbench",
         "path": "spec/sizing/size.py",
         "passed": true,
-        "content_hash": "sha256:e018690fdf8f0404456c9b0699966f71c9a80397e3bc782006a62398ae43ee8f"
+        "content_hash": "sha256:f0a71d6de43f76258f6e599bdf518ef5bf8aa30c5165f56e1c2efb46e390314c"
       },
       {
         "check": "command",
@@ -107,7 +142,7 @@
         "path": "attest/item9.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:f585ada9bc9f42555c02f48adae8c681aaff22b523c0397edb23cd1265adc64d"
+      "content_hash": "sha256:1cf8ed03f9651dde11a4e6a415199921fe08734687c12363ce71b31ce1114a68"
     }
   }
 }
