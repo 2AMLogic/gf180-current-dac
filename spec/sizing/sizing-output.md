@@ -143,6 +143,19 @@ is several times this; not estimated here).
 The cell drawn under decision record 0006 has Leff*Weff = 27.41 um^2, which is 0.70 % sigma
 at the same corner.
 
+### Why the floor moved from the square-law estimate
+
+One factor at a time, nfet_03v3 at W/L 2.6/10.3. Each step multiplies
+the floor of the step above; the order chosen affects the split.
+
+| step | gm/Id [1/V] | Leff*Weff min [um^2] | factor |
+|---|---|---|---|
+| square law, Vov = 0.4 V (assumed) | 5.000 | 26.53 | - |
+| simulated device, tt/27 C, 2.0 uA (operating point of this W/L) | 5.244 | 29.08 | 1.096 |
+| current at minimum full scale, 1.76 uA | 5.575 | 32.75 | 1.126 |
+| temperature, -40 C | 6.910 | 49.78 | 1.520 |
+| process, ff | 7.173 | 53.56 | 1.076 |
+
 Each unit must be a separate subcircuit instance in Monte Carlo: the
 PDK draws delvto/mulu0 once per instance, so `m=N` on one instance gives
 N cells the same error (probe: spec/sizing/instance-independence-probe.md).

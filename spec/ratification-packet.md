@@ -43,6 +43,12 @@ content: the reference and full-scale budget and the mismatch bound.
 - Rows that are targets without demonstration: see the disposition table in
   DR-0001.
 - The drawn unit cell is below the area floor of DR-0011.
+- Pad leakage at the external-resistor node is a requirement with no pad cell
+  behind it, and the gradient and IR-drop share of the mirror budget has no
+  layout behind it (DR-0011).
+- The mirror PVT grid (`sim/mirror/request.json`) has not run.
+- INL, DNL and mismatch rows are offered without Monte Carlo, unlike the
+  current-domain siblings (DR-0001).
 
 ## Spec rows under review
 
@@ -78,6 +84,7 @@ section 1, by name:
 | [`validation-plan.md`](validation-plan.md) | bounded, unrun validation items; each needs separate authorization |
 | [`sizing/`](sizing/) | sizing model, its generated output, and the instance-independence probe |
 | [`../sim/unit-gmid/`](../sim/unit-gmid/) | simulated unit-device gm/Id over process and temperature (DR-0011) |
+| [`../sim/mirror/`](../sim/mirror/) | simulated systematic mirror ratio, one corner of 45 recorded; the grid is unrun (DR-0011) |
 | [`../verification/sta/`](../verification/sta/) | provisional digital static timing |
 
 ## Review record

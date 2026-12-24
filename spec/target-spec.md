@@ -19,7 +19,13 @@ Corner set `PVT` means: process `tt/ff/ss/fs/sf` (PDK sections
 to +125 C, plus local mismatch where the row says so. Where a row involves the reference
 current, the set also includes the external bias resistor at both ends of its
 +/-1 % tolerance (DR-0011; it is off-chip, so the PDK resistor corners do not
-apply to it). The README target tier
+apply to it). The process list is MOS-only because no on-chip resistor or
+capacitor of this block's design enters a graded row: the bias resistor and the
+50 ohm loads are off-chip, and the drawn analog netlists hold MOS devices only.
+Interconnect parasitics come from extraction (signoff row), and passives inside
+the adopted `gf180-bandgap` enter only through its reference-voltage term.
+Adding an on-chip passive to a graded path adds its PDK corner sections to
+`PVT`. The README target tier
 is the graded tier; fallback and stretch values are in section 2.
 
 | Parameter | Min | Typ | Max | Grading condition | Corners |
@@ -31,7 +37,7 @@ is the graded tier; fallback and stretch values are in section 2.
 | DNL | -0.5 LSB | 0 | +0.5 LSB | same samples, max abs DNL <= 0.5 LSB; model p99.7 is 0.20 LSB at the sizing point | PVT x mismatch x gradient |
 | SFDR | 60 dBc | n/a | n/a | tone at 45 MHz (0.45 fs, coherent bin), amplitude 0 dBFS and -6 dBFS, 100 MS/s; also graded at 10 MHz; differential, into the load below | PVT, mismatch on |
 | Full-scale current | 1.8 mA | 2.05 mA | 2.2 mA | per output, all unary and binary cells on, untrimmed and uncalibrated, reference input anywhere in its row; includes +/-2 % mirror error (budget, DR-0011) | PVT |
-| Output load | 50 ohm | 50 ohm | 50 ohm | resistor from each output to the rail opposite the cell polarity; differential full scale +/-102 mV across 2 x 50 ohm at typ | n/a |
+| Output load | 50 ohm | 50 ohm | 50 ohm | off-chip resistor from each output to the rail opposite the cell polarity; differential full scale +/-102 mV across 2 x 50 ohm at typ | n/a |
 | Output compliance | rail -0.15 V | rail -0.1 V | rail | cell stack stays saturated with the output node anywhere in this range; at 2.97 V the node sits at 2.82 V at the low end | PVT |
 | Unit output impedance (DC) | 12.8 Mohm | n/a | n/a | one LSB cell, all cells on gives >= 12.5 kohm total; derived from SFDR (section 5) | PVT |
 | Code-dependent output capacitance | n/a | n/a | 283 fF | per output, the part that changes with code, at 45 MHz (section 5) | PVT |
@@ -39,7 +45,7 @@ is the graded tier; fallback and stretch values are in section 2.
 | Unit-cell gate area (Leff x Weff) | 53.6 um^2 (nfet_03v3) | n/a | n/a | for W/L <= 0.252 (2.6/10.3), from the simulated worst-corner gm/Id (section 4, DR-0011); a larger W/L or a pfet source must re-derive it | PVT |
 | Supply and devices | 2.97 V | 3.3 V | 3.63 V | 3.3 V devices only (nfet_03v3 / pfet_03v3); 5 V devices not used (DR-0002) | PVT |
 | Power | n/a | 25 mW | 30 mW | budget at full scale, 100 MS/s, whole block excluding the reference input; output stage alone is 6.75 mW at typ (2.046 mA x 3.3 V); remainder is bias, drivers and decoder | typ at tt/27 C/3.3 V; max at ff/125 C/3.63 V |
-| Reference current input | 19 uA | 20 uA | 21 uA | boundary input, mirrored 1023:10 = 102.3 into the array; made by the bias loop from the bandgap voltage and an external 60 kohm +/-1 % resistor (DR-0011) | PVT |
+| Reference current input | 19 uA | 20 uA | 21 uA | boundary input, mirrored 1023:10 = 102.3 into the array; made by the bias loop from the bandgap voltage and an external 60 kohm +/-1 % resistor; assumes at most 100 nA of pad and board leakage into the resistor node (DR-0011) | PVT |
 | Switching sequence | n/a | inout-pairs | n/a | section 6 | n/a |
 | Signoff | DRC + LVS clean, post-layout re-verified | n/a | n/a | gate for the layout issues, not a result | PVT for the re-verification |
 

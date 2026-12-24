@@ -383,12 +383,49 @@ def main() -> int:
       f"{N_LIVE_UNITS} x {a_pick:.2f} um^2 = {N_LIVE_UNITS*a_pick:.0f} um^2 = "
       f"{N_LIVE_UNITS*a_pick*1e-6:.4f} mm^2 of effective gate area (layout area")
     w("is several times this; not estimated here).")
-    drawn = (2.6 + 0.1) * (10.3 - 0.15)
+    ga = importlib.util.spec_from_file_location(
+        "gen_analog", HERE.parent.parent / "design" / "gen_analog.py")
+    cs = importlib.util.module_from_spec(ga)
+    ga.loader.exec_module(cs)
+    _, _, par_l, par_w = PDK_MM["nfet_03v3"]
+    drawn = ((float(cs.CS["W"].rstrip("u")) - par_w * 1e6)
+             * (float(cs.CS["L"].rstrip("u")) - par_l * 1e6))
     sk = 0.7071 * PDK_MM["nfet_03v3"][1]
     sv = 0.7071 * PDK_MM["nfet_03v3"][0]
     w(f"The cell drawn under decision record 0006 has Leff*Weff = {drawn:.2f} um^2, "
       f"which is {100*math.hypot(g_pick*sv, sk)/math.sqrt(drawn):.2f} % sigma")
     w("at the same corner.")
+    w("")
+    w("### Why the floor moved from the square-law estimate")
+    w("")
+    w("One factor at a time, nfet_03v3 at W/L 2.6/10.3. Each step multiplies")
+    w("the floor of the step above; the order chosen affects the split.")
+    w("")
+    w("| step | gm/Id [1/V] | Leff*Weff min [um^2] | factor |")
+    w("|---|---|---|---|")
+    corners = json.loads(GMID_RECORD.read_text())["corners"]
+
+    def at(corner_prefix, temp, name):
+        hit = [m["value"] for c in corners
+               if c["process"] == corner_prefix and c["temperature_c"] == temp
+               for m in c["measurements"] if m["name"] == name]
+        assert len(hit) == 1, (corner_prefix, temp, name, hit)
+        return hit[0]
+
+    steps = [
+        ("square law, Vov = 0.4 V (assumed)", 2.0 / 0.4),
+        ("simulated device, tt/27 C, 2.0 uA (operating point of this W/L)",
+         at("tt", 27, "gmid_natyp")),
+        ("current at minimum full scale, 1.76 uA", at("tt", 27, "gmid_namin")),
+        ("temperature, -40 C", at("tt", -40, "gmid_namin")),
+        ("process, ff", at("ff", -40, "gmid_namin")),
+    ]
+    prev = None
+    for label, g in steps:
+        a = ((g * sv) ** 2 + sk ** 2) / sig_unit ** 2
+        w(f"| {label} | {g:.3f} | {a:.2f} | "
+          f"{'-' if prev is None else f'{a / prev:.3f}'} |")
+        prev = a
     w("")
     w("Each unit must be a separate subcircuit instance in Monte Carlo: the")
     w("PDK draws delvto/mulu0 once per instance, so `m=N` on one instance gives")

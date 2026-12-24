@@ -63,8 +63,20 @@ claims nothing about meeting it.
 | DNL | sizing model only | same as INL |
 | SFDR | none; section 5 is a requirement derivation | transient simulation of the block |
 | Power | none; a budget | derivation and simulation |
-| Full-scale current | arithmetic budget (DR-0011) | bias loop and mirror simulation over `PVT` |
-| Reference current input | arithmetic budget (DR-0011) | bias loop simulation with the external resistor |
+| Full-scale current | arithmetic budget (DR-0011); systematic mirror ratio simulated at one corner only (`sim/mirror/`) | the mirror `PVT` grid; bias loop simulation; mirror gradient and IR drop from layout |
+| Reference current input | arithmetic budget (DR-0011) | bias loop simulation with the external resistor; pad leakage of the chosen pad cell |
+| Unit-cell source mismatch and gate area | analytic, from PDK coefficients and a simulated gm/Id | unit-cell mismatch Monte Carlo |
+
+### Divergence from current-domain siblings
+
+`gf180-current-adc` holds statistical rows that have no Monte Carlo as DRAFT
+(its `spec/target-spec.md`, citing the same practice in `sky130-sar-adc`). This
+record instead proposes ratifying INL, DNL and unit-cell mismatch as **design
+targets, not demonstrated**, so that layout and array work have a fixed
+requirement to be graded against and agents cannot relax it. The cost is that
+a ratified row here carries less evidence than a ratified row in those
+siblings. The operator may instead hold rows 4, 5 and 12 DRAFT until the Monte
+Carlo exists; this record does not decide that for the operator.
 
 ## Amendment 2026-10-24: review route (process text only)
 

@@ -23,7 +23,8 @@ here.
 
 The array's boundary input is a 20 uA reference current (19 to 21 uA,
 [`target-spec.md`](target-spec.md) section 1), mirrored 1023:10, set by an
-external 60 kohm +/-1 % resistor (DR-0011). The adopted
+external 60 kohm +/-1 % resistor, with at most 100 nA of pad and board leakage
+at that node (DR-0011). The adopted
 chain (DR-0004, DR-0005) is: bandgap voltage, then a V-to-I bias loop built on
 the opamp, then the mirror. This repo has no bias schematic yet, so every
 "needs" cell below states what the chain would have to tolerate, not a
