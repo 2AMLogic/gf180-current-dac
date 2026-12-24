@@ -5,5 +5,74 @@
     "analog": "current-cell array (unary MSB and binary LSB cells, dummies), cell switches and switch drivers, array bias, differential output: the matched current array and everything that steers or carries its current",
     "digital": "thermometer decoder and retiming latches: the synthesized logic that turns the input code into per-cell switch controls, ending at the switch-driver inputs"
   },
-  "evidence": {}
+  "evidence": {
+    "1.analog": {
+      "file": "evidence/item1-analog.json",
+      "content_hash": "sha256:3e5a8e0825fe1006ef8e5a3af25db89fdadef20c32e06c0809f81acfd2e87003"
+    },
+    "1.digital": {
+      "file": "evidence/item1-digital.json",
+      "content_hash": "sha256:514a4380249b2013d13c7ea0b32ad098d17982151426b4078c867334b376039d"
+    },
+    "9": {
+      "file": "evidence/item9.json",
+      "content_hash": "sha256:f585ada9bc9f42555c02f48adae8c681aaff22b523c0397edb23cd1265adc64d"
+    },
+    "10": {
+      "file": "evidence/item10.json",
+      "content_hash": "sha256:adeda6289b44dee3c5e4da40f836d61c8144bd7787dfee354c41652f74cd34cc"
+    },
+    "11.analog": [
+      {
+        "file": "verification/erc/analog.report.json",
+        "content_hash": "sha256:0a66ac7d1fb8605866e0c41a1de57af18d2f8aa85a4a04d19b1fcfece626510a"
+      },
+      {
+        "file": "verification/lvs/analog.report.json",
+        "content_hash": "sha256:0a66ac7d1fb8605866e0c41a1de57af18d2f8aa85a4a04d19b1fcfece626510a"
+      }
+    ],
+    "11.digital": [
+      {
+        "file": "verification/erc/digital.report.json",
+        "content_hash": "sha256:93901ab747d6c4ab3a051a3d84d52c869a619018face0dfdbe74259b593aa7f8"
+      },
+      {
+        "file": "verification/lvs/digital.report.json",
+        "content_hash": "sha256:32fc6fefde6af1408017f0ccfc3e525e2c9c0bd9bdfcc5282e9030ffb9774e57"
+      },
+      {
+        "file": "layout/pnr/dac_digital.report.json",
+        "content_hash": "sha256:a7609d822ab308a1627d9deab4989e203a9f5d1a9ebd45c4aa0e9e5598a2f16f"
+      }
+    ],
+    "2.analog": {
+      "file": "evidence/item2-analog.json",
+      "content_hash": "sha256:0a66ac7d1fb8605866e0c41a1de57af18d2f8aa85a4a04d19b1fcfece626510a"
+    },
+    "2.digital": {
+      "file": "evidence/item2-digital.json",
+      "content_hash": "sha256:93901ab747d6c4ab3a051a3d84d52c869a619018face0dfdbe74259b593aa7f8"
+    },
+    "3.analog": {
+      "file": "evidence/item3-analog.json",
+      "content_hash": "sha256:0a66ac7d1fb8605866e0c41a1de57af18d2f8aa85a4a04d19b1fcfece626510a"
+    },
+    "3.digital": {
+      "file": "evidence/item3-digital.json",
+      "content_hash": "sha256:93901ab747d6c4ab3a051a3d84d52c869a619018face0dfdbe74259b593aa7f8"
+    },
+    "4.analog": {
+      "file": "verification/lvs/analog.report.json",
+      "content_hash": "sha256:0a66ac7d1fb8605866e0c41a1de57af18d2f8aa85a4a04d19b1fcfece626510a"
+    },
+    "4.digital": {
+      "file": "verification/lvs/digital.report.json",
+      "content_hash": "sha256:32fc6fefde6af1408017f0ccfc3e525e2c9c0bd9bdfcc5282e9030ffb9774e57"
+    },
+    "7.digital": {
+      "file": "verification/functional/dac_digital.asbuilt.report.json",
+      "content_hash": "sha256:f56e7fba3893b8e73d251ddc5f35f4500f5a144f301c0624c57f110fce25241f"
+    }
+  }
 }

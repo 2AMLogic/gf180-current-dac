@@ -7,7 +7,7 @@ thermometer-decoded control word — designed by AI agents driving
 [klayout-tools](https://github.com/2AMLogic/klayout-tools), xschem + ngspice
 on the analog side and cocotb + Icarus, Yosys/OpenROAD for the decoder.
 
-**Status: just opened, specification phase.** Nothing is designed yet.
+**Status: design and layout evidenced, spec not yet ratified.** Design sources, layout, DRC, LVS, testbenches, hygiene and supply ERC are evidenced for both partitions; the verdict of record is [`manifests/gf180-current-dac.signoff.json`](manifests/gf180-current-dac.signoff.json). Corner, Monte Carlo, post-layout and characterization results (items 5–8) wait on spec ratification (#2).
 
 **Built agent-native.** Every specification, decision record, testbench, and
 line of documentation here is produced by AI agents working from a ratified
@@ -47,7 +47,7 @@ timing skew of the decoder all show up in the spectrum.
   biased from and `gf180-opamp` an amplifier a bias loop may need. Adopt them
   or record why not.
 
-## Target specification (PROPOSED — awaiting operator ratification, see issue #1)
+## Target specification (PROPOSED — awaiting operator ratification, see issue #2)
 
 Full table with min/typ/max, grading conditions and corners:
 [`spec/target-spec.md`](spec/target-spec.md). It becomes ratified when the
@@ -69,26 +69,48 @@ until then each row is a proposal.
 Maturity ladder: spec ratified → array sizing and switching sequence
 recorded → schematic simulated across PVT and mismatch → array layout
 DRC/LVS-clean → post-layout re-verification → shuttle seat → measured
-silicon. **Current position: spec drafted, proposed, not ratified.**
+silicon. **Current position: spec proposed, not ratified; layout, DRC and LVS evidenced for both partitions (see the signoff record); corner, mismatch and post-layout results not yet produced.**
 
 ## Repo layout
 
 ```
-spec/          ratified spec + decision records
+spec/          proposed spec + decision records
 design/        current cell, switch, and bias schematics (xschem)
 rtl/           thermometer decoder and retiming
 sim/           testbenches + PVT and mismatch results (ngspice)
-verification/  cocotb testbenches for the decoder
+verification/  ERC/LVS/PEX evidence + the cocotb functional suite and the Icarus decoder bench
 layout/        GDS + DRC/LVS reports, including the array generator output
 measurements/  silicon characterization (empty until tape-out)
 ```
 
 ## Reproduce
 
-Each result recorded in this repo appends the command that regenerates it
-here. Nothing is recorded yet.
+Every committed record, with the command that regenerates or re-checks it.
+Run from the repo root. `klt` is used through a throwaway environment at the
+pinned version (`KLT_PIN`, defined in
+[`scripts/check_signoff.sh`](scripts/check_signoff.sh) and resolved with
+`scripts/check_signoff.sh --print-pin`); do not rely on a host-installed
+`klt`.
 
-Repo checks (the same ones CI runs): `npm run check:ci`.
+```
+KLT="uvx --from klayout-tools==$(scripts/check_signoff.sh --print-pin) klt"
+```
+
+| Record | Command |
+|---|---|
+| Repo checks: JSON validity, harness and spec tests, spec structure, schematic generator and layout stream freshness, README links, WORK_LOG citations | `python3 scripts/check_ci.py` (or `npm run check:ci`, which also runs the signoff freshness check); citation resolution needs `GITHUB_TOKEN`, else it reports SKIP |
+| Toolchain pins (ngspice, Python, PDK revision) | `python3 -m sim.harness check` |
+| Smoke record [`sim/smoke/records/20261017-215406.md`](sim/smoke/records/20261017-215406.md) with its [corners](sim/smoke/records/20261017-215406-corners.json) and [Monte Carlo](sim/smoke/records/20261017-215406-mc.json.gz) reports | `$KLT sim sim/smoke/request-corners.json --format json --report-out <corners.json>` and `$KLT sim sim/smoke/request-mc.json --format json --report-out <mc.json>`. Multi-corner and Monte Carlo requests go to the batch fleet; the commands as run are in the record. Needs the PDK from [`sim/README.md`](sim/README.md) |
+| Sizing model [`spec/sizing/sizing-output.md`](spec/sizing/sizing-output.md) (model results, not SPICE) | `python3 spec/sizing/size.py` (`--check` verifies the committed file) |
+| Instance-independence probe [`spec/sizing/instance-independence-probe.md`](spec/sizing/instance-independence-probe.md) | Netlists in `spec/sizing/probe/`; method and substitutions are in the record. One single-process `ngspice -b` per run |
+| Spec structure and tests | `python3 spec/check_spec.py` and `python3 -m unittest spec.tests.test_check_spec` |
+| Analog schematics, symbols and netlists under `design/analog/` | `python3 design/gen_analog.py` (`--check` verifies); netlists via `$KLT netlist <sch> -o <spice> --rcfile design/analog/xschemrc` |
+| Item 1 attestation [`evidence/item1-analog.json`](evidence/item1-analog.json) | `$KLT signoff --attest 1 --inventory design/inventory-item1-analog.json -o evidence/item1-analog.json` |
+| Analog layout stream [`layout/gf180-current-dac-analog.gds`](layout/gf180-current-dac-analog.gds) and item 2 envelope `evidence/item2-analog.json` (placed, routed and pinned; not extracted or simulated) | `python3 layout/gen_array.py` (`--check` verifies stream, envelope and switching table; needs the pip `klayout` at the version in [`layout/toolchain.json`](layout/toolchain.json) (`klayout_package_pin`)). Device primitives: `layout/gen_prims.sh` (local, needs the PDK) |
+| Decoder functional records [`verification/functional/dac_digital.rtl.report.json`](verification/functional/dac_digital.rtl.report.json), [`verification/functional/dac_digital.netlist.report.json`](verification/functional/dac_digital.netlist.report.json) (zero-delay cocotb runs on the RTL and on the synthesized netlist; `environment.sdf` is `null`, no timing claimed, no T1 item cited) and [`verification/functional/dac_digital.asbuilt.report.json`](verification/functional/dac_digital.asbuilt.report.json) (SDF-annotated post-route run on the as-built netlist, DR-0008 schedule; cited for T1 item 7 digital) | Cannot use the bare `$KLT` alias — the command needs the `functional-verification` extra on the install spec: `uvx --from klayout-tools[functional-verification]==0.9.0 klt functional-verification <request> --format json > <report>`, once per request under `verification/functional/`. Needs `iverilog` (13.0+ for the SDF run); the netlist and as-built requests need a `$PDK_ROOT` substitution first. All commands in [`verification/README.md`](verification/README.md) |
+| Item 9 attestation `evidence/item9.json` (testbench inventory; its `cold_start` re-runs the smoke through the batch fleet, so the client klt must match the fleet runner's) | `$KLT signoff --attest 9 --inventory attest/item9.json -o evidence/item9.json`; verify with `--check evidence/item9.json` (skips the `local_only` cold start) |
+| Item 10 attestation `evidence/item10.json` (pins `ci.yml`, `README.md` and `LICENSE`; editing any of them drifts this envelope, so re-attest here before regenerating the signoff record) | `$KLT signoff --attest 10 --inventory attest/item10.json -o evidence/item10.json`; verify with `--check evidence/item10.json` |
+| Signoff verdict [`manifests/gf180-current-dac.signoff.json`](manifests/gf180-current-dac.signoff.json) | `scripts/check_signoff.sh` regrades the manifest and fails if the record is stale |
 
 ## License
 

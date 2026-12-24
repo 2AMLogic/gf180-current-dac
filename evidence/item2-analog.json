@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "kind": "generic",
+  "status": "pass",
+  "t1_item": 2,
+  "summary": "analog-partition layout stream regenerated from layout/gen_array.py; byte-identical on a second run. Placed, routed and pinned; not extracted or simulated.",
+  "source": "layout/gf180-current-dac-analog.gds",
+  "provenance": {
+    "klt_version": null,
+    "klayout_version": "0.30.12",
+    "pdk": "gf180mcuD",
+    "deck": null,
+    "input": {
+      "path": {
+        "path": "layout/gf180-current-dac-analog.gds",
+        "scope": "repo"
+      },
+      "content_hash": "sha256:0a66ac7d1fb8605866e0c41a1de57af18d2f8aa85a4a04d19b1fcfece626510a"
+    },
+    "regeneration": {
+      "generator": "python3 layout/gen_array.py",
+      "regenerated_hash": "sha256:0a66ac7d1fb8605866e0c41a1de57af18d2f8aa85a4a04d19b1fcfece626510a"
+    }
+  }
+}
