@@ -50,6 +50,34 @@ those rows as budgets only; it would not ratify sibling compatibility.
 Unresolved loading, common-mode and output drive, noise and PSRR requirements
 stay explicit open items, not requirements.
 
+## Proposed evidence disposition (2026-12-24, EE-key finding F4 on PR #29)
+
+Not a status change; this record stays `proposed`. Ratifying a row below would
+ratify it as a **design target, not demonstrated**. It sets the requirement and
+claims nothing about meeting it.
+
+| Row | Evidence today | Missing |
+|---|---|---|
+| Update rate | partial: digital static timing closes at the 3.3 V library corners under the assumed DR-0008 I/O budget (`verification/sta/`, provisional) | cell switches and drivers; the spec's full `PVT` set |
+| INL, endpoint-corrected | sizing model only, with an assumed gradient (DR-0003) | unit-cell mismatch Monte Carlo; extraction; post-layout re-check |
+| DNL | sizing model only | same as INL |
+| SFDR | none; section 5 is a requirement derivation | transient simulation of the block |
+| Power | none; a budget | derivation and simulation |
+| Full-scale current | arithmetic budget (DR-0011); systematic mirror ratio simulated at one corner only (`sim/mirror/`) | the mirror `PVT` grid; bias loop simulation; mirror gradient and IR drop from layout |
+| Reference current input | arithmetic budget (DR-0011) | bias loop simulation with the external resistor; pad leakage of the chosen pad cell |
+| Unit-cell source mismatch and gate area | analytic, from PDK coefficients and a simulated gm/Id | unit-cell mismatch Monte Carlo |
+
+### Divergence from current-domain siblings
+
+`gf180-current-adc` holds statistical rows that have no Monte Carlo as DRAFT
+(its `spec/target-spec.md`, citing the same practice in `sky130-sar-adc`). This
+record instead proposes ratifying INL, DNL and unit-cell mismatch as **design
+targets, not demonstrated**, so that layout and array work have a fixed
+requirement to be graded against and agents cannot relax it. The cost is that
+a ratified row here carries less evidence than a ratified row in those
+siblings. The operator may instead hold rows 4, 5 and 12 DRAFT until the Monte
+Carlo exists; this record does not decide that for the operator.
+
 ## Amendment 2026-10-24: review route (process text only)
 
 Per the 2026-10-22 ruling (2am#5864), the EE key and the market key

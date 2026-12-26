@@ -1,0 +1,22 @@
+* gm/Id of a diode-connected unit current source (circuit body only;
+* klt sim adds .lib / .control / .end). Geometry a = the DR-0006 drawn cell,
+* b = the EE-key review point on PR #29. min = 1.8 mA / 1023, typ = 2.0 uA
+* (20 uA into 10 unit devices). No mismatch, no cascode.
+.include $PDK_ROOT/gf180mcuD/libs.tech/ngspice/design.ngspice
+Vdd vdd 0 DC 3.3
+Inamin 0 dnamin DC 1.7595u
+XMnamin dnamin dnamin 0 0 nfet_03v3 W=2.6u L=10.3u
+Ipamin dpamin 0 DC 1.7595u
+XMpamin dpamin dpamin vdd vdd pfet_03v3 W=2.6u L=10.3u
+Inatyp 0 dnatyp DC 2.0u
+XMnatyp dnatyp dnatyp 0 0 nfet_03v3 W=2.6u L=10.3u
+Ipatyp dpatyp 0 DC 2.0u
+XMpatyp dpatyp dpatyp vdd vdd pfet_03v3 W=2.6u L=10.3u
+Inbmin 0 dnbmin DC 1.7595u
+XMnbmin dnbmin dnbmin 0 0 nfet_03v3 W=2.3u L=11.2u
+Ipbmin dpbmin 0 DC 1.7595u
+XMpbmin dpbmin dpbmin vdd vdd pfet_03v3 W=2.3u L=11.2u
+Inbtyp 0 dnbtyp DC 2.0u
+XMnbtyp dnbtyp dnbtyp 0 0 nfet_03v3 W=2.3u L=11.2u
+Ipbtyp dpbtyp 0 DC 2.0u
+XMpbtyp dpbtyp dpbtyp vdd vdd pfet_03v3 W=2.3u L=11.2u

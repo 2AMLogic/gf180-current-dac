@@ -98,8 +98,9 @@ quadrature for the cascode, switch and bias-line IR drop. Those are not
 modelled here; the spec lists them as open items.
 
 sigma_I/I = sqrt((2/Vov * sigma_Vth)^2 + sigma_K^2); square-law
-gm/Id = 2/Vov, which overstates gm/Id for short channels, so it is
-conservative on the Vth term. Required Leff*Weff, per unit cell:
+gm/Id = 2/Vov. This is a room-temperature, strong-inversion estimate for
+comparing flavors and Vov. It is NOT the area floor: the simulated gm/Id
+is higher when cold, see section 4a. Estimated Leff*Weff, per unit cell:
 
 | device | Vov [V] | Leff*Weff min [um^2] | e.g. square Leff=Weff [um] |
 |---|---|---|---|
@@ -120,9 +121,40 @@ conservative on the Vth term. Required Leff*Weff, per unit cell:
 | pfet_06v0 | 0.4 | 55.76 | 7.47 |
 | pfet_06v0 | 0.5 | 35.88 | 5.99 |
 
-Unit current Iu = Ifs / (2^N - 1) = 2.0 mA / 1023 = 1.955 uA.
-Array gate area at nfet_03v3, Vov = 0.4 V: 1023 x 26.53 um^2 = 27139 um^2 = 0.0271 mm^2 of effective gate
-area (layout area is several times this; not estimated here).
+Unit current Iu = 20 uA / 10 = 2.000 uA; Ifs = 1023 x Iu = 2.046 mA.
+
+## 4a. Area floor at the worst simulated corner
+
+gm/Id from `sim/unit-gmid/records/20261224-074209-corners.json`
+(SPICE, diode-connected unit device, five process corners x -40/27/125 C,
+at the unit current of the minimum full scale, 1.8 mA / 1023). The area
+is then computed with the PDK mismatch coefficients; it is not a
+mismatch Monte Carlo.
+
+| device | W/L [um] | worst gm/Id [1/V] | corner | Leff*Weff min for 0.50 % [um^2] |
+|---|---|---|---|---|
+| nfet_03v3 | 2.6/10.3 | 7.173 | ff/novdd/-40C | 53.56 |
+| nfet_03v3 | 2.3/11.2 | 6.479 | ff/novdd/-40C | 43.88 |
+| pfet_03v3 | 2.6/10.3 | 3.027 | ff/novdd/-40C | 8.29 |
+| pfet_03v3 | 2.3/11.2 | 2.712 | ff/novdd/-40C | 6.68 |
+
+Spec floor (nfet_03v3, W/L <= 2.6/10.3): 53.56 um^2. Array gate area: 1023 x 53.56 um^2 = 54791 um^2 = 0.0548 mm^2 of effective gate area (layout area
+is several times this; not estimated here).
+The cell drawn under decision record 0006 has Leff*Weff = 27.41 um^2, which is 0.70 % sigma
+at the same corner.
+
+### Why the floor moved from the square-law estimate
+
+One factor at a time, nfet_03v3 at W/L 2.6/10.3. Each step multiplies
+the floor of the step above; the order chosen affects the split.
+
+| step | gm/Id [1/V] | Leff*Weff min [um^2] | factor |
+|---|---|---|---|
+| square law, Vov = 0.4 V (assumed) | 5.000 | 26.53 | - |
+| simulated device, tt/27 C, 2.0 uA (operating point of this W/L) | 5.244 | 29.08 | 1.096 |
+| current at minimum full scale, 1.76 uA | 5.575 | 32.75 | 1.126 |
+| temperature, -40 C | 6.910 | 49.78 | 1.520 |
+| process, ff | 7.173 | 53.56 | 1.076 |
 
 Each unit must be a separate subcircuit instance in Monte Carlo: the
 PDK draws delvto/mulu0 once per instance, so `m=N` on one instance gives
@@ -136,7 +168,7 @@ halves is not modelled). Per-code current I(x) = Ifs*(x - eps*x^2),
 x = code/(2^N-1), eps = RL / Z_T, Z_T = Zu / (2^N-1) (all cells on).
 HD2 = eps/4, so SFDR = 20*log10(4/eps).
 
-RL = 50 ohm per output, Ifs = 2.0 mA per output.
+RL = 50 ohm per output, Ifs = 2.046 mA per output.
 
 | Tier | SFDR [dBc] | eps max | Z_T min [kohm] | Zu min per unit [Mohm] | f_tone [MHz] | max code-dependent output C [fF] |
 |---|---|---|---|---|---|---|
@@ -150,6 +182,6 @@ part of the output capacitance that varies with code, not on the total.
 
 ## 6. Power budget (arithmetic, not a simulation)
 
-Output stage at full scale: Ifs x VDD = 2.0 mA x 3.3 V = 6.60 mW (complementary pair carries Ifs at all codes).
+Output stage at full scale: Ifs x VDD = 2.046 mA x 3.3 V = 6.75 mW (complementary pair carries Ifs at all codes).
 Bias, drivers and decoder are budgeted in the spec, not derived here.
 

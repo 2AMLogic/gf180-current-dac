@@ -161,5 +161,40 @@ class Check(unittest.TestCase):
         self.assertEqual(check_spec.check(), [])
 
 
+class Geometry(unittest.TestCase):
+    ROW = "| Unit-cell gate area (Leff x Weff) | 53.6 um^2 (nfet_03v3) | n/a |\n"
+    GEN = 'CS = {{"W": "2.6u", "L": "{L}u"}}\nCS_BELOW_SPEC_FLOOR = {flag}\n'
+
+    def _errs(self, flag="True", length="10.3", deck_length="10.3", row=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        repo = Path(tmp.name)
+        for d in ("spec", "design", "sim/unit-gmid", "sim/mirror"):
+            (repo / d).mkdir(parents=True)
+        (repo / "spec" / "target-spec.md").write_text(row or self.ROW)
+        (repo / "design" / "gen_analog.py").write_text(
+            self.GEN.format(L=length, flag=flag))
+        for deck, names in (("sim/unit-gmid/gmid.spice", ("XMnamin", "XMnatyp")),
+                            ("sim/mirror/mirror.spice", ("XMbr20", "XM1r20"))):
+            (repo / deck).write_text("".join(
+                f"{n} d g 0 0 nfet_03v3 W=2.6u L={deck_length}u\n" for n in names))
+        return check_spec.check_geometry(repo / "spec")
+
+    def test_consistent(self):
+        self.assertEqual(self._errs(), [])
+
+    def test_stale_flag(self):
+        self.assertTrue(self._errs(flag="False"))
+        self.assertTrue(self._errs(length="21", deck_length="21"))
+
+    def test_floor_is_the_nfet_one(self):
+        row = ("| Unit-cell gate area (Leff x Weff) | 9.0 um^2 (pfet_03v3); "
+               "53.6 um^2 (nfet_03v3) | n/a |\n")
+        self.assertEqual(self._errs(row=row), [])
+
+    def test_deck_drift(self):
+        self.assertEqual(len(self._errs(deck_length="11.2")), 4)
+
+
 if __name__ == "__main__":
     unittest.main()

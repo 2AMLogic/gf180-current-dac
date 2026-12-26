@@ -1,0 +1,66 @@
+{
+  "netlist": "mirror.spice",
+  "engine": "ngspice",
+  "models": {
+    "pdk": "gf180mcuD",
+    "lib": "libs.tech/ngspice/sm141064.ngspice"
+  },
+  "analysis": {
+    "kind": "op",
+    "args": ""
+  },
+  "measurements": [
+    {
+      "name": "ratio_r19",
+      "expr": "i(vsr19)/19e-6",
+      "unit": "1"
+    },
+    {
+      "name": "ratio_c19",
+      "expr": "i(vmc19)/19e-6",
+      "unit": "1"
+    },
+    {
+      "name": "ratio_r20",
+      "expr": "i(vsr20)/20e-6",
+      "unit": "1"
+    },
+    {
+      "name": "ratio_c20",
+      "expr": "i(vmc20)/20e-6",
+      "unit": "1"
+    },
+    {
+      "name": "ratio_r21",
+      "expr": "i(vsr21)/21e-6",
+      "unit": "1"
+    },
+    {
+      "name": "ratio_c21",
+      "expr": "i(vmc21)/21e-6",
+      "unit": "1"
+    }
+  ],
+  "options": {
+    "timeout_s": 600,
+    "keep_artifacts": false
+  },
+  "corners": {
+    "process": [
+      {
+        "name": "ss",
+        "sections": [
+          "ss"
+        ]
+      }
+    ],
+    "supply_v": {
+      "vvdd": [
+        2.97
+      ]
+    },
+    "temperature_c": [
+      -40
+    ]
+  }
+}

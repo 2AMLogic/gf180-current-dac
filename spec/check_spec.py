@@ -24,6 +24,9 @@
      "assumed-model yield", the review record exists with an outcome of
      accept | changes | pending, and README indexes both.
 
+  9. if design/gen_analog.py exists: the simulated unit-device geometry is
+     the drawn one, and its below-floor flag matches the spec gate-area row.
+
     python3 spec/check_spec.py
 
 Stdlib only. Exit 0 on pass, 1 on a failed check. It does not rerun the sizing
@@ -32,6 +35,7 @@ Stdlib only. Exit 0 on pass, 1 on a failed check. It does not rerun the sizing
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import sys
@@ -86,6 +90,55 @@ def check(spec_dir: Path = SPEC_DIR) -> list[str]:
     errs += check_sensitivity(spec_dir)
     errs += check_interface(spec_dir)
     errs += check_validation(spec_dir)
+    errs += check_geometry(spec_dir)
+    return errs
+
+
+# the drawn current source is nfet_03v3, so only an nfet_03v3 floor grades it
+FLOOR_RE = re.compile(r"^\| Unit-cell gate area[^|]*\|[^|]*?([\d.]+) um\^2 \(nfet_03v3\)", re.M)
+
+
+def nfet_par_um() -> tuple[float, float]:
+    """nfet_03v3 (par_l, par_w) in um, from the sizing model's PDK table
+    (Leff = L - par_l, Weff = W - par_w)."""
+    path = Path(__file__).resolve().parent / "sizing" / "size.py"
+    spec = importlib.util.spec_from_file_location("sizing_size", path)
+    size = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(size)
+    _, _, par_l, par_w = size.PDK_MM["nfet_03v3"]
+    return par_l * 1e6, par_w * 1e6
+
+
+def check_geometry(spec_dir: Path) -> list[str]:
+    """The drawn current source, the simulated decks and the spec floor agree:
+    the simulated geometry is the drawn one, and gen_analog's below-floor flag
+    is true exactly when the drawn area is under the spec row."""
+    repo = spec_dir.parent
+    gen = repo / "design" / "gen_analog.py"
+    if not gen.exists():
+        return []
+    errs: list[str] = []
+    text = gen.read_text()
+    cs = re.search(r'^CS = \{"W": "([\d.]+)u", "L": "([\d.]+)u"\}', text, re.M)
+    flag = re.search(r"^CS_BELOW_SPEC_FLOOR = (True|False)$", text, re.M)
+    floor = FLOOR_RE.search((spec_dir / "target-spec.md").read_text())
+    if not (cs and flag and floor):
+        return ["geometry check: CS, CS_BELOW_SPEC_FLOOR or the spec gate-area row not found"]
+    w, length = cs.group(1), cs.group(2)
+    par_l, par_w = nfet_par_um()
+    area = (float(w) - par_w) * (float(length) - par_l)
+    below = area < float(floor.group(1))
+    if below != (flag.group(1) == "True"):
+        errs.append(f"gen_analog.py: CS_BELOW_SPEC_FLOOR is {flag.group(1)} but drawn area "
+                    f"{area:.2f} um^2 vs floor {floor.group(1)} um^2")
+    for deck, names in (("sim/unit-gmid/gmid.spice", ("XMnamin", "XMnatyp")),
+                        ("sim/mirror/mirror.spice", ("XMbr20", "XM1r20"))):
+        path = repo / deck
+        body = path.read_text() if path.exists() else ""
+        for name in names:
+            line = re.search(rf"^{name} .*$", body, re.M)
+            if not line or f"W={w}u L={length}u" not in line.group(0):
+                errs.append(f"{deck}: {name} does not use the drawn current-source geometry")
     return errs
 
 

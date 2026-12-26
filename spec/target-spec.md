@@ -16,7 +16,16 @@
 
 Corner set `PVT` means: process `tt/ff/ss/fs/sf` (PDK sections
 `typical/ff/ss/fs/sf`), supply 2.97 to 3.63 V (3.3 V -/+10 %), temperature -40
-to +125 C, plus local mismatch where the row says so. The README target tier
+to +125 C, plus local mismatch where the row says so. Where a row involves the reference
+current, the set also includes the external bias resistor at both ends of its
++/-1 % tolerance (DR-0011; it is off-chip, so the PDK resistor corners do not
+apply to it). The process list is MOS-only because no on-chip resistor or
+capacitor of this block's design enters a graded row: the bias resistor and the
+50 ohm loads are off-chip, and the drawn analog netlists hold MOS devices only.
+Interconnect parasitics come from extraction (signoff row), and passives inside
+the adopted `gf180-bandgap` enter only through its reference-voltage term.
+Adding an on-chip passive to a graded path adds its PDK corner sections to
+`PVT`. The README target tier
 is the graded tier; fallback and stretch values are in section 2.
 
 | Parameter | Min | Typ | Max | Grading condition | Corners |
@@ -27,16 +36,16 @@ is the graded tier; fallback and stretch values are in section 2.
 | INL, endpoint-corrected | -0.5 LSB | 0 | +0.5 LSB | sigma-yield: >= 99.7 % of Monte Carlo samples have max abs INL <= 0.5 LSB (section 4) | PVT x mismatch x gradient |
 | DNL | -0.5 LSB | 0 | +0.5 LSB | same samples, max abs DNL <= 0.5 LSB; model p99.7 is 0.20 LSB at the sizing point | PVT x mismatch x gradient |
 | SFDR | 60 dBc | n/a | n/a | tone at 45 MHz (0.45 fs, coherent bin), amplitude 0 dBFS and -6 dBFS, 100 MS/s; also graded at 10 MHz; differential, into the load below | PVT, mismatch on |
-| Full-scale current | 1.8 mA | 2.0 mA | 2.2 mA | per output, all unary and binary cells on, calibrated reference current | PVT (the +/-10 % includes untrimmed reference error) |
-| Output load | 50 ohm | 50 ohm | 50 ohm | resistor from each output to the rail opposite the cell polarity; differential full scale +/-100 mV across 2 x 50 ohm at typ | n/a |
+| Full-scale current | 1.8 mA | 2.05 mA | 2.2 mA | per output, all unary and binary cells on, untrimmed and uncalibrated, reference input anywhere in its row; includes +/-2 % mirror error (budget, DR-0011) | PVT |
+| Output load | 50 ohm | 50 ohm | 50 ohm | off-chip resistor from each output to the rail opposite the cell polarity; differential full scale +/-102 mV across 2 x 50 ohm at typ | n/a |
 | Output compliance | rail -0.15 V | rail -0.1 V | rail | cell stack stays saturated with the output node anywhere in this range; at 2.97 V the node sits at 2.82 V at the low end | PVT |
 | Unit output impedance (DC) | 12.8 Mohm | n/a | n/a | one LSB cell, all cells on gives >= 12.5 kohm total; derived from SFDR (section 5) | PVT |
 | Code-dependent output capacitance | n/a | n/a | 283 fF | per output, the part that changes with code, at 45 MHz (section 5) | PVT |
-| Unit-cell source mismatch | n/a | n/a | 0.50 % sigma | current-source device alone, relative drain-current sigma from the PDK mismatch model (section 4) | typical, 27 C (mismatch is corner-independent in the PDK terms) |
-| Unit-cell gate area (Leff x Weff) | 26.5 um^2 (nfet_03v3) or 22.4 um^2 (pfet_03v3) | n/a | n/a | at Vov = 0.4 V; larger Vov may trade down per the sizing table | n/a |
+| Unit-cell source mismatch | n/a | n/a | 0.50 % sigma | current-source device alone, relative drain-current sigma from the PDK mismatch model (section 4), at the minimum full scale | PVT (binding at the largest gm/Id: ff, -40 C) |
+| Unit-cell gate area (Leff x Weff) | 53.6 um^2 (nfet_03v3) | n/a | n/a | for W/L <= 0.252 (2.6/10.3), from the simulated worst-corner gm/Id (section 4, DR-0011); a larger W/L or a pfet source must re-derive it | PVT |
 | Supply and devices | 2.97 V | 3.3 V | 3.63 V | 3.3 V devices only (nfet_03v3 / pfet_03v3); 5 V devices not used (DR-0002) | PVT |
-| Power | n/a | 25 mW | 30 mW | budget at full scale, 100 MS/s, whole block excluding the reference input; output stage alone is 6.6 mW at typ (2 mA x 3.3 V); remainder is bias, drivers and decoder | typ at tt/27 C/3.3 V; max at ff/125 C/3.63 V |
-| Reference current input | 18 uA | 20 uA | 22 uA | boundary input, mirrored 100:1 into the array; the reference is an input here (README scope) | PVT |
+| Power | n/a | 25 mW | 30 mW | budget at full scale, 100 MS/s, whole block excluding the reference input; output stage alone is 6.75 mW at typ (2.046 mA x 3.3 V); remainder is bias, drivers and decoder | typ at tt/27 C/3.3 V; max at ff/125 C/3.63 V |
+| Reference current input | 19 uA | 20 uA | 21 uA | boundary input, mirrored 1023:10 = 102.3 into the array; made by the bias loop from the bandgap voltage and an external 60 kohm +/-1 % resistor; assumes at most 100 nA of pad and board leakage into the resistor node (DR-0011) | PVT |
 | Switching sequence | n/a | inout-pairs | n/a | section 6 | n/a |
 | Signoff | DRC + LVS clean, post-layout re-verified | n/a | n/a | gate for the layout issues, not a result | PVT for the re-verification |
 
@@ -44,6 +53,14 @@ Rows marked `n/a` for min or max are one-sided requirements. Power and
 reference-current numbers are **budgets proposed here, not derived**: no
 schematic exists yet. They are open to revision only through a superseding
 decision record after ratification.
+
+**Evidence status.** A row is a requirement, not a claim that it is met. These
+rows are not demonstrated; DR-0001 lists what each lacks: update rate (partial:
+provisional digital static timing only), INL and DNL (model only), SFDR (no
+simulation), power (no derivation or simulation), full-scale current and
+reference current input (arithmetic budget only). The mismatch bound of the
+unit-cell rows is analytic, from the PDK coefficients and a simulated gm/Id;
+no unit-cell mismatch Monte Carlo has been run.
 
 ## 2. Tiers (README reconciliation)
 
@@ -156,12 +173,18 @@ punishes. The current-source device alone gets 0.50 %; the other 0.56 %
 (quadrature) is left for cascode, switch and bias-line IR drop, which this
 repository has not yet modelled.
 
-**Sizing.** With sigma_I/I = sqrt((2/Vov * sigma_Vth)^2 + sigma_K^2) and
-square-law gm/Id, sigma = 0.50 % needs Leff * Weff >= 26.5 um^2 for
-`nfet_03v3` at Vov = 0.4 V (22.4 um^2 for `pfet_03v3`; both for other Vov in
-the sizing output). Unit current is 2 mA / 1023 = 1.955 uA. Array gate area
-at the nfet point is 1023 x 26.5 um^2 = 0.027 mm^2 of gate; layout area is
-several times that and is not estimated here.
+**Sizing.** The PDK's threshold and mobility draws do not depend on corner,
+but the current sigma they cause does:
+sigma_I/I = sqrt((gm/Id * sigma_Vth)^2 + sigma_K^2), and at fixed current gm/Id
+rises when cold. The square-law gm/Id = 2/Vov (5 per volt at Vov = 0.4 V)
+understates it. Simulated over five process corners and -40/27/125 C
+(`sim/unit-gmid/`), the drawn-cell geometry (W/L 2.6/10.3) reaches 7.17 per
+volt at ff, -40 C and the minimum full scale. sigma = 0.50 % there needs
+Leff * Weff >= 53.6 um^2 for `nfet_03v3` (sizing output section 4a). The
+nominal unit current is 20 uA / 10 = 2.0 uA. Array gate area at the floor is
+1023 x 53.6 um^2 = 0.055 mm^2 of gate; layout area is several times that and is
+not estimated here. **The cell drawn under DR-0006 (Leff * Weff 27.4 um^2)
+is below this floor**: 0.70 % sigma at the same corner.
 
 **Array size.** 1023 unit cells plus one filler as 32 x 32 sites (8 x 8
 elements of 4 x 4 units), a dummy ring of at least one cell on all sides
@@ -214,6 +237,9 @@ cell design; neither is a result.
 
 1. Other contributors to unit-cell sigma: cascode, switch, and bias-line IR
    drop across 1023 cells.
+   Also open: the +/-2 % mirror-error budget, the stability of the bias loop
+   with its resistor off-chip, and resizing the DR-0006 cell to the area
+   floor (DR-0011).
 2. Other W/L bins of the PDK mismatch coefficients.
 3. Gradient amplitudes: assumed (DR-0003) until extraction exists; the
    proposed, unrun sensitivity matrix is in
@@ -246,3 +272,6 @@ Structure and cross-references of this spec are checked by
   `gf180-bandgap` adopted as the reference source.
 - [DR-0005](decision-records/0005-bias-loop-amplifier-gf180-opamp.md):
   `gf180-opamp` adopted for the bias loop.
+- [DR-0011](decision-records/0011-reference-budget-and-worst-corner-mismatch.md):
+  reference and full-scale budget, external bias resistor, worst-corner
+  mismatch bound.

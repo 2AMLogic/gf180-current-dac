@@ -59,3 +59,10 @@ pinned figures in [`../interface-evidence.md`](../interface-evidence.md)
   opamp's common-mode range (I10); see DR-0005.
 - The pin shows no silicon and a layout that predates its latest schematic
   amendment. Adoption stays proposed and is limited to what the table shows.
+
+## Proposed revision note (2026-12-24, EE-key finding F1 on PR #29)
+
+Not a status change; this record stays `proposed`. The argument above counted
+the reference and amplifier errors but not the V-to-I resistor. DR-0011 makes
+it an external +/-1 % part and narrows the reference-current row to 20 uA
++/-5 %.
