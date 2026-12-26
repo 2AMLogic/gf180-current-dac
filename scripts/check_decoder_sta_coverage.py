@@ -1383,22 +1383,23 @@ def check_sta_coverage(errors, root=None):
                 if row[check] == "ok":
                     row[check] = "UNVERIFIED"
     owners = {}
-    for index, run in enumerate(runs):
+    for (name, _, report_rel), run in zip(RUNS, runs):
         if run is None:
             continue
         for corner, deck_hash in run["deck_hashes"].items():
-            owners.setdefault(deck_hash, {}).setdefault(corner, RUNS[index][2])
+            owner = owners.setdefault(deck_hash, {})
+            owner.setdefault(corner, (name, report_rel))
     for deck_hash, by_corner in owners.items():
         if len(by_corner) > 1:
-            named = ", ".join(f"{c!r} ({r})" for c, r in by_corner.items())
+            named = ", ".join(f"{c!r} ({report})" for c, (_, report)
+                              in by_corner.items())
             errors.append(
                 f"`deck.content_hash` {deck_hash} is attributed to distinct "
                 f"corners {named}; each corner needs its own library deck"
             )
             for row in rows:
                 if (row["corner"] in by_corner
-                        and RUNS[[r[0] for r in RUNS].index(row["run"])][2]
-                        == by_corner[row["corner"]]):
+                        and row["run"] == by_corner[row["corner"]][0]):
                     row.update(setup="CONFLICT", hold="CONFLICT")
     _check_distinct_invocations(rows, errors)
 
