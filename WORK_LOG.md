@@ -10,6 +10,9 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 
 ### 2026-12-26
 
+- **PR #269**: refactor: keep the owning run with each decoder STA deck conflict
+- **PR #267**: chore(loom): resync installed Loom to v0.20.187
+- **Issue #268** (closed): Keep the owning run with each decoder STA deck conflict instead of reverse-searching RUNS
 - **PR #265**: chore(loom): resync installed Loom to v0.20.186
 
 ### 2026-12-25
@@ -243,30 +246,4 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 - **PR #52**: feat(layout): route and pin the analog array so extraction yields all 72 reference pins
 - **PR #53**: feat(lvs): analog LVS match with the 133-dummy ring; cite item 4 for both partitions
 - **PR #54**: feat(erc): supply ERC evidence for both partitions, item 11 met
-
-### 2026-10-27
-
-- **Issue #30** (closed): T1 item 1 (design sources, analog partition): xschem schematic and derived netlist for the 6+4 segmented current-cell array, switches, drivers and bias
-- **Issue #31** (closed): T1 item 1 (design sources, digital partition): thermometer decoder and retiming latch RTL with its synthesized gf180mcu netlist
-- **Issue #32** (closed): T1 item 2 (layout, analog partition): common-centroid unary array with dummies, switches and bias, generated GDS
-- **Issue #33** (closed): T1 item 2 (layout, digital partition): place-and-route of the decoder and retiming latches, committed routed GDS
-- **Issue #34** (closed): T1 item 3 (DRC clean): digital partition klt drc clean (analog delivered in #44)
-- **Issue #37** (closed): T1 item 10 (repo hygiene): hygiene inventory attested with klt signoff --attest 10 and README reproduction section
-- **Issue #45** (closed): Digital LVS: clknet_3_5__leaf_clk is split in the extracted layout
-- **Issue #47** (closed): Stop tracking machine-local synth *.run.ys files (self-declared not commit-safe)
-- **PR #39**: feat(design): generate analog xschem schematics and attest T1 item 1
-- **PR #40**: feat(hygiene): attest T1 item 10 and add per-record reproduce table
-- **PR #41**: feat(rtl): add thermometer decoder and retiming bank with synthesized netlist, attest digital item 1
-- **PR #42**: feat(layout): generate analog array stream with recorded switching sequence
-- **PR #43**: feat(layout): route the digital partition and attest item 2 (digital)
-- **PR #44**: feat(layout): run klt drc on both partitions and cite item 3 evidence
-- **PR #46**: feat(verification): record klt lvs runs for both partitions (both mismatch)
-- **PR #48**: fix(layout): reach klt drc clean on the digital stream
-- **PR #49**: fix: rerun digital klt lvs on the current stream and classify the earlier clock-net open
-- **PR #50**: chore(synth): stop tracking machine-local *.run.ys
-
-### 2026-10-25
-
-- **PR #23**: ratification: install ee-key and market-key reviewer trees; align spec review wording
-- **Issue #21** (closed): Install the EE-key and market-key ratification reviewer trees (2am#5346 stage 2)
 
