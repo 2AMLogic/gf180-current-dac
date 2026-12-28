@@ -24,6 +24,10 @@
      "assumed-model yield", the review record exists with an outcome of
      accept | changes | pending, and README indexes both.
 
+  9. if design/gen_analog.py exists: gm/Id evidence matches the drawn source,
+     its below-floor flag matches the spec gate-area row, and every mirror
+     test leg uses the design geometry and unit counts.
+
     python3 spec/check_spec.py
 
 Stdlib only. Exit 0 on pass, 1 on a failed check. It does not rerun the sizing
@@ -32,6 +36,7 @@ Stdlib only. Exit 0 on pass, 1 on a failed check. It does not rerun the sizing
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import re
 import sys
@@ -86,6 +91,63 @@ def check(spec_dir: Path = SPEC_DIR) -> list[str]:
     errs += check_sensitivity(spec_dir)
     errs += check_interface(spec_dir)
     errs += check_validation(spec_dir)
+    errs += check_geometry(spec_dir)
+    return errs
+
+
+# the drawn current source is nfet_03v3, so only an nfet_03v3 floor grades it
+FLOOR_RE = re.compile(r"^\| Unit-cell gate area[^|]*\|[^|]*?([\d.]+) um\^2 \(nfet_03v3\)", re.M)
+
+
+def check_geometry(spec_dir: Path) -> list[str]:
+    """Check the drawn source against the area floor and simulation evidence."""
+    repo = spec_dir.parent
+    if not (repo / "design/gen_analog.py").is_file():
+        return []
+    floor = FLOOR_RE.search((spec_dir / "target-spec.md").read_text())
+    if not floor:
+        return ["target-spec.md: nfet_03v3 gate-area floor not found"]
+
+    path = SPEC_DIR / "sizing/size.py"
+    spec = importlib.util.spec_from_file_location("sizing_size", path)
+    size = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(size)
+    design = size.load_analog(repo)
+    drawn = size.geometry_um(design.CS)
+    area = size.effective_area_um2(size.NFET, drawn)
+    below = area < float(floor.group(1))
+    errs: list[str] = []
+    if below != design.CS_BELOW_SPEC_FLOOR:
+        errs.append(f"gen_analog.py: CS_BELOW_SPEC_FLOOR is {design.CS_BELOW_SPEC_FLOOR} "
+                    f"but drawn area {area:.2f} um^2 vs floor {floor.group(1)} um^2")
+    try:
+        size.load_gmid_evidence(repo, drawn)
+    except ValueError as exc:
+        errs.append(f"gm/Id evidence unverified: {exc}")
+
+    deck = "sim/mirror/mirror.spice"
+    try:
+        cards = size.mos_cards((repo / deck).read_text())
+    except OSError as exc:
+        return errs + [f"{deck}: cannot read mirror deck ({exc})"]
+
+    cas = size.geometry_um(design.CAS)
+    switch = size.geometry_um(design.SW)
+    ref = design.SEG.IREF_MIRROR_UNITS
+    live = design.SEG.N_LIVE_UNITS
+    for suffix in ("r19", "c19", "r20", "c20", "r21", "c21"):
+        for prefix, geometry, count in (
+                ("XMc", cas, ref), ("XMb", drawn, ref), ("XM1", drawn, live),
+                ("XM2", cas, live), ("XMs", switch, live)):
+            name = prefix + suffix
+            card = cards.get(name.lower())
+            if card is None:
+                errs.append(f"{deck}: missing instance {name}")
+                continue
+            if not size.matches_geometry(card, size.NFET, geometry):
+                errs.append(f"{deck}: {name} does not use the drawn geometry")
+            if card[1].get("m") != str(count):
+                errs.append(f"{deck}: {name} must use m={count} to match the design")
     return errs
 
 

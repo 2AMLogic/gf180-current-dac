@@ -1,0 +1,56 @@
+* Systematic mirror ratio of the DR-0006 bias diode stack and unit cells (decision record 0011).
+* No mismatch, no IR drop, no extraction. Identical cells are lumped with m=1023.
+.include $PDK_ROOT/gf180mcuD/libs.tech/ngspice/design.ngspice
+.param sw_stat_global=0 sw_stat_mismatch=0
+Vvdd vdd 0 DC 3.3
+Ir19 0 irefr19 DC 19u
+XMcr19 irefr19 irefr19 vbnr19 0 nfet_03v3 W=5.2u L=1u m=10
+XMbr19 vbnr19 vbnr19 0 0 nfet_03v3 W=2.6u L=10.3u m=10
+XM1r19 n1r19 vbnr19 0 0 nfet_03v3 W=2.6u L=10.3u m=1023
+XM2r19 n2r19 irefr19 n1r19 0 nfet_03v3 W=5.2u L=1u m=1023
+XMsr19 outr19 vdd n2r19 0 nfet_03v3 W=2.6u L=0.28u m=1023
+Vsr19 vdd xr19 DC 0
+Rr19 xr19 outr19 50
+Ic19 0 irefc19 DC 19u
+XMcc19 irefc19 irefc19 vbnc19 0 nfet_03v3 W=5.2u L=1u m=10
+XMbc19 vbnc19 vbnc19 0 0 nfet_03v3 W=2.6u L=10.3u m=10
+XM1c19 n1c19 vbnc19 0 0 nfet_03v3 W=2.6u L=10.3u m=1023
+XM2c19 n2c19 irefc19 n1c19 0 nfet_03v3 W=5.2u L=1u m=1023
+XMsc19 outc19 vdd n2c19 0 nfet_03v3 W=2.6u L=0.28u m=1023
+Ec19 xc19p 0 vdd 0 1
+Voc19 xc19p oc19 DC 0.15
+Vmc19 oc19 outc19 DC 0
+Ir20 0 irefr20 DC 20u
+XMcr20 irefr20 irefr20 vbnr20 0 nfet_03v3 W=5.2u L=1u m=10
+XMbr20 vbnr20 vbnr20 0 0 nfet_03v3 W=2.6u L=10.3u m=10
+XM1r20 n1r20 vbnr20 0 0 nfet_03v3 W=2.6u L=10.3u m=1023
+XM2r20 n2r20 irefr20 n1r20 0 nfet_03v3 W=5.2u L=1u m=1023
+XMsr20 outr20 vdd n2r20 0 nfet_03v3 W=2.6u L=0.28u m=1023
+Vsr20 vdd xr20 DC 0
+Rr20 xr20 outr20 50
+Ic20 0 irefc20 DC 20u
+XMcc20 irefc20 irefc20 vbnc20 0 nfet_03v3 W=5.2u L=1u m=10
+XMbc20 vbnc20 vbnc20 0 0 nfet_03v3 W=2.6u L=10.3u m=10
+XM1c20 n1c20 vbnc20 0 0 nfet_03v3 W=2.6u L=10.3u m=1023
+XM2c20 n2c20 irefc20 n1c20 0 nfet_03v3 W=5.2u L=1u m=1023
+XMsc20 outc20 vdd n2c20 0 nfet_03v3 W=2.6u L=0.28u m=1023
+Ec20 xc20p 0 vdd 0 1
+Voc20 xc20p oc20 DC 0.15
+Vmc20 oc20 outc20 DC 0
+Ir21 0 irefr21 DC 21u
+XMcr21 irefr21 irefr21 vbnr21 0 nfet_03v3 W=5.2u L=1u m=10
+XMbr21 vbnr21 vbnr21 0 0 nfet_03v3 W=2.6u L=10.3u m=10
+XM1r21 n1r21 vbnr21 0 0 nfet_03v3 W=2.6u L=10.3u m=1023
+XM2r21 n2r21 irefr21 n1r21 0 nfet_03v3 W=5.2u L=1u m=1023
+XMsr21 outr21 vdd n2r21 0 nfet_03v3 W=2.6u L=0.28u m=1023
+Vsr21 vdd xr21 DC 0
+Rr21 xr21 outr21 50
+Ic21 0 irefc21 DC 21u
+XMcc21 irefc21 irefc21 vbnc21 0 nfet_03v3 W=5.2u L=1u m=10
+XMbc21 vbnc21 vbnc21 0 0 nfet_03v3 W=2.6u L=10.3u m=10
+XM1c21 n1c21 vbnc21 0 0 nfet_03v3 W=2.6u L=10.3u m=1023
+XM2c21 n2c21 irefc21 n1c21 0 nfet_03v3 W=5.2u L=1u m=1023
+XMsc21 outc21 vdd n2c21 0 nfet_03v3 W=2.6u L=0.28u m=1023
+Ec21 xc21p 0 vdd 0 1
+Voc21 xc21p oc21 DC 0.15
+Vmc21 oc21 outc21 DC 0

@@ -1,0 +1,97 @@
+{
+  "netlist": "gmid.spice",
+  "engine": "ngspice",
+  "models": {
+    "pdk": "gf180mcuD",
+    "lib": "libs.tech/ngspice/sm141064.ngspice"
+  },
+  "analysis": {
+    "kind": "op",
+    "args": ""
+  },
+  "measurements": [
+    {
+      "name": "gmid_namin",
+      "expr": "abs(@m.xmnamin.m0[gm]/@m.xmnamin.m0[id])",
+      "unit": "1/V"
+    },
+    {
+      "name": "gmid_pamin",
+      "expr": "abs(@m.xmpamin.m0[gm]/@m.xmpamin.m0[id])",
+      "unit": "1/V"
+    },
+    {
+      "name": "gmid_natyp",
+      "expr": "abs(@m.xmnatyp.m0[gm]/@m.xmnatyp.m0[id])",
+      "unit": "1/V"
+    },
+    {
+      "name": "gmid_patyp",
+      "expr": "abs(@m.xmpatyp.m0[gm]/@m.xmpatyp.m0[id])",
+      "unit": "1/V"
+    },
+    {
+      "name": "gmid_nbmin",
+      "expr": "abs(@m.xmnbmin.m0[gm]/@m.xmnbmin.m0[id])",
+      "unit": "1/V"
+    },
+    {
+      "name": "gmid_pbmin",
+      "expr": "abs(@m.xmpbmin.m0[gm]/@m.xmpbmin.m0[id])",
+      "unit": "1/V"
+    },
+    {
+      "name": "gmid_nbtyp",
+      "expr": "abs(@m.xmnbtyp.m0[gm]/@m.xmnbtyp.m0[id])",
+      "unit": "1/V"
+    },
+    {
+      "name": "gmid_pbtyp",
+      "expr": "abs(@m.xmpbtyp.m0[gm]/@m.xmpbtyp.m0[id])",
+      "unit": "1/V"
+    }
+  ],
+  "options": {
+    "timeout_s": 600,
+    "keep_artifacts": false
+  },
+  "corners": {
+    "process": [
+      {
+        "name": "tt",
+        "sections": [
+          "typical"
+        ]
+      },
+      {
+        "name": "ff",
+        "sections": [
+          "ff"
+        ]
+      },
+      {
+        "name": "ss",
+        "sections": [
+          "ss"
+        ]
+      },
+      {
+        "name": "fs",
+        "sections": [
+          "fs"
+        ]
+      },
+      {
+        "name": "sf",
+        "sections": [
+          "sf"
+        ]
+      }
+    ],
+    "temperature_c": [
+      -40,
+      27,
+      125
+    ]
+  }
+}

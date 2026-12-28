@@ -2,7 +2,7 @@
   "schema_version": 1,
   "kind": "t1-attestation-inventory",
   "t1_item": 9,
-  "description": "Testbenches behind claimed numbers. SPICE benches back SIMULATED numbers (ngspice, gf180mcuD models); spec/sizing/size.py is a stdlib model and backs MODELLED numbers only. Nothing here is a measurement. Static-linearity, SFDR and decoder benches are added as they land (#30 / #31).",
+  "description": "Testbenches behind claimed numbers. SPICE benches back SIMULATED numbers (ngspice, gf180mcuD models); spec/sizing/size.py is a stdlib model and backs MODELLED numbers only. Nothing here is a measurement. Static-linearity, SFDR and decoder benches are added as they land (#30 / #31). sim/unit-gmid backs the gate-area floor and sim/mirror the systematic mirror term (one corner recorded; its PVT grid has not run). pins.tools are the signoff klt release and the toolchain floors (sim/toolchain.json: ngspice 46 or newer), not the versions of any one run. Each record states the versions that produced its numbers and governs for them (sim/unit-gmid/records/20261224-074209.md: fleet runner ngspice 47, klt 0.10.0).",
   "testbenches": [
     "sim/smoke/cs_tb.spice",
     "sim/smoke/cs_tb_mc.spice",
@@ -10,7 +10,12 @@
     "sim/smoke/request-mc.json",
     "spec/sizing/probe/instance_m.sp",
     "spec/sizing/probe/instance_inst.sp",
-    "spec/sizing/size.py"
+    "spec/sizing/size.py",
+    "sim/unit-gmid/gmid.spice",
+    "sim/unit-gmid/request.json",
+    "sim/mirror/mirror.spice",
+    "sim/mirror/request.json",
+    "sim/mirror/request-single.json"
   ],
   "cold_start": {
     "argv": ["python3", "-m", "sim.harness", "run", "smoke"],

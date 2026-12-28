@@ -22,7 +22,8 @@ layout evidence, area open.
 
 Why this fits: the bias loop is a DC loop on a quiet node. A 15.5 mV worst
 offset on a 1.2 V reference is about 1.3 % of the reference current, a gain
-error absorbed by the full-scale row (see DR-0004), not an INL term. The loop
+error allocated in DR-0011. The offset is unbounded over the full bandgap
+window (I10), so this estimate alone cannot establish full scale. The loop
 bandwidth is not a requirement here, and 93.8 dB of DC gain is more than a
 static bias needs.
 

@@ -65,3 +65,11 @@ bandgap or opamp.
 Any sizing change is a generator edit plus regenerated netlists. Cascode and
 switch sizes, the mirror ratio and the driver need a PVT and Monte Carlo run
 before any impedance, capacitance, full-scale or mismatch claim.
+
+## Proposed revision note (2026-12-24, EE-key findings F2 and F3 on PR #29)
+
+Not a status change; this record stays `proposed`. Two statements above are
+overtaken by DR-0011. The spec now states the 1023:10 = 102.3 mirror ratio.
+The current-source area floor is 53.6 um^2 at the worst corner, not 26.53
+um^2, so the drawn M1 (W 2.6 um, L 10.3 um) is **below the floor**. No
+schematic or layout is changed by this note.

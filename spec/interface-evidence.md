@@ -21,8 +21,10 @@ here.
 
 ## 1. What this array needs from the pair
 
-The array's boundary input is a 20 uA reference current (18 to 22 uA,
-[`target-spec.md`](target-spec.md) section 1), mirrored 100:1. The adopted
+The array's boundary input is a 20 uA reference current (19 to 21 uA,
+[`target-spec.md`](target-spec.md) section 1), mirrored 1023:10, set by an
+external 60 kohm resistor (+/-0.5 % at 27 C, absolute TCR <= 25 ppm/K),
+with at most 100 nA of pad and board leakage at that node (DR-0011). The adopted
 chain (DR-0004, DR-0005) is: bandgap voltage, then a V-to-I bias loop built on
 the opamp, then the mirror. This repo has no bias schematic yet, so every
 "needs" cell below states what the chain would have to tolerate, not a
@@ -78,10 +80,10 @@ sibling's own conditions, which are cited, not shown in this repo's chain.
 ## 4. What the table supports
 
 - Adoption of `gf180-bandgap` and `gf180-opamp` stays **proposed**. The table
-  supports "both siblings are on the same PDK, flavor and supply range, and
-  their documented reference error (+/-2 %) and opamp offset (about 1.3 %) are
-  gain errors on full scale, inside the +/-10 % full-scale row". It does not support "the opamp can bias from the bandgap
-  output", which I10 contradicts at the stated figures.
+  supports a common PDK, device flavor and supply range. The reference error
+  (+/-2 %) and nominal offset estimate (about 1.3 %) enter the gain budget.
+  I11 reports the offset statistic, but I10 leaves it unbounded across the
+  bandgap window. DR-0011 therefore treats the +/-5 % sum as conditional.
 - The compatible claim rests on the siblings' simulated figures, which are
   schematic level with no silicon, and on two sibling target sets that are
   themselves only partly ratified.

@@ -43,7 +43,11 @@ N_RING_DUMMY = SEG.N_RING_DUMMY
 IREF_MIRROR_UNITS = SEG.IREF_MIRROR_UNITS   # reference leg (DR-0006)
 
 # ---- device sizes (ASSUMED, DR-0006) ---------------------------------------
-CS = {"W": "2.6u", "L": "10.3u"}    # 26.78 um^2 >= 26.53 um^2 (nfet, Vov 0.4 V)
+# The drawn current source is BELOW the area floor of spec/target-spec.md
+# (decision record 0011) and has not been resized. spec/check_spec.py fails if
+# this flag disagrees with the geometry and the spec row.
+CS = {"W": "2.6u", "L": "10.3u"}
+CS_BELOW_SPEC_FLOOR = True
 CAS = {"W": "5.2u", "L": "1u"}
 SW = {"W": "2.6u", "L": "0.28u"}
 INV_N = {"W": "1u", "L": "0.28u"}
