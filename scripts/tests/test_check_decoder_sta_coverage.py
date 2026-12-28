@@ -1362,11 +1362,27 @@ class EvidenceIdentity(ScratchTree):
         digest = corner_of(nominal, "tt_025C_3v30")["deck"]["content_hash"]
         edit_json(self.tmp, REPORT, lambda d: corner_of(
             d, "ss_125C_3v00")["deck"].update(content_hash=digest))
-        errors, _, out = run_check(self.tmp)
-        self.assertTrue(any(
-            digest in e and "tt_025C_3v30" in e and "ss_125C_3v00" in e
-            for e in errors), errors)
+        errors, rows, out = run_check(self.tmp)
+        self.assertEqual(errors, [
+            f"{REPORT}: standalone run corner 'ss_125C_3v00': "
+            f"`deck.content_hash` {digest} identifies the 'tt_025C_3v30' deck "
+            f"in {PNR_REPORT}",
+            f"`deck.content_hash` {digest} is attributed to distinct corners "
+            f"'tt_025C_3v30' ({REPORT}), 'ss_125C_3v00' ({REPORT}); "
+            "each corner needs its own library deck",
+        ])
+        # The standalone run recorded the shared nominal corner first, so
+        # only its rows carry the conflict.
+        expected = [("standalone", "tt_025C_3v30", "CONFLICT", "CONFLICT"),
+                    ("standalone", "ss_n40C_3v00", "ok", "ok"),
+                    ("standalone", "ss_125C_3v00", "CONFLICT", "CONFLICT"),
+                    ("standalone", "ff_125C_3v60", "ok", "ok"),
+                    ("standalone", "ff_n40C_3v60", "ok", "ok"),
+                    ("spef/sdf", "tt_025C_3v30", "ok", "ok")]
+        self.assertEqual([(r["run"], r["corner"], r["setup"], r["hold"])
+                          for r in rows], expected)
         self.assertNotIn("ok     standalone run:", out)
+        self.assertIn("ok     spef/sdf run: 1/1", out)
 
     def test_engine_log_withheld_paths_and_repo_scope(self):
         corner = CORNERS[2]
