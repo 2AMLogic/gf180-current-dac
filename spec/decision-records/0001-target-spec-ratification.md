@@ -59,7 +59,7 @@ claims nothing about meeting it.
 | Row | Evidence today | Missing |
 |---|---|---|
 | Update rate | partial: digital static timing closes at the 3.3 V library corners under the assumed DR-0008 I/O budget (`verification/sta/`, provisional) | cell switches and drivers; the spec's full `PVT` set |
-| INL, endpoint-corrected | sizing model only, with an assumed gradient (DR-0003) | unit-cell mismatch Monte Carlo; extraction; post-layout re-check |
+| INL, endpoint-corrected | sizing model only, with an assumed gradient (DR-0003) | unit-cell mismatch Monte Carlo; [PDK-resolved extraction](../../verification/pex/README.md) with mismatch-capable device subcircuits and distributed R on the critical rails; post-layout Monte Carlo |
 | DNL | sizing model only | same as INL |
 | SFDR | none; section 5 is a requirement derivation | transient simulation of the block |
 | Power | none; a budget | derivation and simulation |

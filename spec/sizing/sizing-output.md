@@ -138,10 +138,9 @@ mismatch Monte Carlo.
 | pfet_03v3 | 2.6/10.3 | 3.027 | ff/novdd/-40C | 8.29 |
 | pfet_03v3 | 2.3/11.2 | 2.712 | ff/novdd/-40C | 6.68 |
 
-Spec floor (nfet_03v3, W/L <= 2.6/10.3): 53.56 um^2. Array gate area: 1023 x 53.56 um^2 = 54791 um^2 = 0.0548 mm^2 of effective gate area (layout area
-is several times this; not estimated here).
-The cell drawn under decision record 0006 has Leff*Weff = 27.41 um^2, which is 0.70 % sigma
-at the same corner.
+Derived floor at nfet_03v3 W/L 2.6/10.3: 53.56 um^2.
+Effective gate area for the live cells: 1023 x 53.56 um^2 = 54791 um^2 = 0.0548 mm^2.
+The drawn source has Leff*Weff = 27.41 um^2, which gives 0.70 % sigma at ff/novdd/-40C.
 
 ### Why the floor moved from the square-law estimate
 

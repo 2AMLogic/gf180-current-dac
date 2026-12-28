@@ -25,14 +25,17 @@ The PDK carries no spatial-gradient data; the gradient below is an ASSUMPTION
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import math
 import random
+import re
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
 OUT = HERE / "sizing-output.md"
 
 # Segmentation owner: the physical unit count comes from spec/segmentation.py
@@ -86,14 +89,16 @@ SIGMA_SOURCE = 0.005  # budget for the current-source device alone (spec row)
 # Reference input and mirror ratio (decision record 0011): 20 uA into 10 unit
 # devices, so the unit current is 2.0 uA and full scale is 2^N - 1 units.
 IREF = 20e-6  # A
-MIRROR_UNITS = 10
+MIRROR_UNITS = SEGM.IREF_MIRROR_UNITS
 IU = IREF / MIRROR_UNITS  # nominal unit-cell current, A
 IFS = IU * N_LIVE_UNITS  # full-scale current per output, A
 
 # Simulated unit-device gm/Id over PVT (sim/unit-gmid/, decision record 0011).
 # Pinned by name: a newer record does not silently resize the array.
-GMID_RECORD = (HERE.parent.parent / "sim" / "unit-gmid" / "records"
-               / "20261224-074209-corners.json")
+GMID_DECK = Path("sim/unit-gmid/gmid.spice")
+GMID_RECORD = Path("sim/unit-gmid/records/20261224-074209-corners.json")
+GMID_INSTANCES = ("xmnamin", "xmnatyp")
+NFET = "nfet_03v3"
 RL = 50.0  # ohm per output, to the supply rail
 F_NYQ_FRAC = 0.45  # "near Nyquist" test tone, fraction of fs
 
@@ -126,9 +131,72 @@ def min_area(flavor: str, vov: float, sig_target: float) -> tuple[float, float]:
     return area_um2, math.sqrt(area_um2)
 
 
-def worst_gmid(name: str) -> tuple[float, str]:
+def load_analog(repo: Path):
+    spec = importlib.util.spec_from_file_location("gen_analog", repo / "design/gen_analog.py")
+    design = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(design)
+    return design
+
+
+def geometry_um(params: dict[str, str]) -> tuple[float, float]:
+    """Width and length of a device card, in micrometres."""
+    params = {key.lower(): value for key, value in params.items()}
+    width, length = params["w"], params["l"]
+    if not (width.endswith("u") and length.endswith("u")):
+        raise ValueError("expected W and L in micrometres")
+    return float(width[:-1]), float(length[:-1])
+
+
+def effective_area_um2(flavor: str, geometry: tuple[float, float]) -> float:
+    width, length = geometry
+    _, _, par_l, par_w = PDK_MM[flavor]
+    return (width - par_w * 1e6) * (length - par_l * 1e6)
+
+
+# Flat MOS subcircuit cards in the gm/Id and mirror benches: Xname D G S B model.
+MOS_CARD = re.compile(r"^[ \t]*(x\w+)(?:[ \t]+\S+){4}[ \t]+(\w+)\b([^\r\n]*)$", re.M)
+MOS_PARAM = re.compile(r"(\w+)\s*=\s*(\S+)")
+
+
+def mos_cards(deck: str) -> dict[str, tuple[str, dict[str, str]]]:
+    return {name: (model, dict(MOS_PARAM.findall(params)))
+            for name, model, params in MOS_CARD.findall(deck.lower())}
+
+
+def matches_geometry(card, flavor: str, geometry: tuple[float, float]) -> bool:
+    model, params = card
+    try:
+        return model == flavor and geometry_um(params) == geometry
+    except (KeyError, ValueError):
+        return False
+
+
+def load_gmid_evidence(repo: Path, drawn: tuple[float, float]):
+    """Only use gm/Id from the simulated deck and its drawn source instances."""
+    try:
+        deck = (repo / GMID_DECK).read_bytes()
+        record = json.loads((repo / GMID_RECORD).read_text())
+        source_hash = record["provenance"]["input"]["content_hash"]
+        corners = record["corners"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"{GMID_RECORD}: cannot read gm/Id evidence ({exc})") from exc
+    if source_hash != "sha256:" + hashlib.sha256(deck).hexdigest():
+        raise ValueError(f"{GMID_RECORD}: archived netlist hash does not match {GMID_DECK}")
+
+    cards = mos_cards(deck.decode())
+    for name in GMID_INSTANCES:
+        card = cards.get(name, ("", {}))
+        _, params = card
+        if (not matches_geometry(card, NFET, drawn)
+                or params.get("m", "1") != "1" or params.get("nf", "1") != "1"):
+            raise ValueError(f"{GMID_DECK}: {name} does not match the drawn current source")
+    if record.get("status") != "pass":
+        raise ValueError(f"{GMID_RECORD}: gm/Id sweep did not pass")
+    return cards, corners
+
+
+def worst_gmid(corners: list, name: str) -> tuple[float, str]:
     """Largest value of one gm/Id measurement over the recorded corners."""
-    corners = json.loads(GMID_RECORD.read_text())["corners"]
     return max((m["value"], c["corner_id"]) for c in corners
                for m in c["measurements"] if m["name"] == name)
 
@@ -219,6 +287,89 @@ def pct(samples, idx, q):
 
 def fmt(x, nd=3):
     return f"{x:.{nd}g}"
+
+
+def report_gmid(w) -> None:
+    w("## 4a. Area floor at the worst simulated corner")
+    w("")
+    design = load_analog(ROOT)
+    geometry = geometry_um(design.CS)
+    drawn = effective_area_um2(NFET, geometry)
+    try:
+        cards, corners = load_gmid_evidence(ROOT, geometry)
+    except ValueError as exc:
+        w(f"Drawn source W/L = {geometry[0]:g}/{geometry[1]:g} um; "
+          f"Leff*Weff = {drawn:.2f} um^2. Mismatch estimate: **unverified**.")
+        w(f"{exc}. A matching gm/Id run is required.")
+        w("")
+        return
+
+    sig_unit = SIGMA_SOURCE
+    w(f"gm/Id from `{GMID_RECORD.as_posix()}`")
+    w("(SPICE, diode-connected unit device, five process corners x -40/27/125 C,")
+    w("at the unit current of the minimum full scale, 1.8 mA / 1023). The area")
+    w("is then computed with the PDK mismatch coefficients; it is not a")
+    w("mismatch Monte Carlo.")
+    w("")
+    w("| device | W/L [um] | worst gm/Id [1/V] | corner | Leff*Weff min for "
+      f"{sig_unit*100:.2f} % [um^2] |")
+    w("|---|---|---|---|---|")
+    for dev, fl in (("n", NFET), ("p", "pfet_03v3")):
+        for geo in ("a", "b"):
+            point = f"{dev}{geo}min"
+            width, length = geometry_um(cards[f"xm{point}"][1])
+            g, corner = worst_gmid(corners, f"gmid_{point}")
+            par_vth, par_k, _, _ = PDK_MM[fl]
+            a = ((g * 0.7071 * par_vth) ** 2
+                 + (0.7071 * par_k) ** 2) / sig_unit ** 2
+            w(f"| {fl} | {width:g}/{length:g} | {g:.3f} | {corner} | {a:.2f} |")
+    g_pick, pick_corner = worst_gmid(corners, "gmid_namin")
+    par_vth, par_k, _, _ = PDK_MM[NFET]
+    sv, sk = 0.7071 * par_vth, 0.7071 * par_k
+    a_pick = ((g_pick * sv) ** 2 + sk ** 2) / sig_unit ** 2
+    width, length = geometry
+    w("")
+    w(f"Derived floor at {NFET} W/L {width:g}/{length:g}: {a_pick:.2f} um^2.")
+    w(f"Effective gate area for the live cells: {N_LIVE_UNITS} x {a_pick:.2f} um^2 = "
+      f"{N_LIVE_UNITS*a_pick:.0f} um^2 = {N_LIVE_UNITS*a_pick*1e-6:.4f} mm^2.")
+    w(f"The drawn source has Leff*Weff = {drawn:.2f} um^2, "
+      f"which gives {100*math.hypot(g_pick*sv, sk)/math.sqrt(drawn):.2f} % sigma "
+      f"at {pick_corner}.")
+    w("")
+    w("### Why the floor moved from the square-law estimate")
+    w("")
+    w(f"One factor at a time, {NFET} at W/L {width:g}/{length:g}. Each step multiplies")
+    w("the floor of the step above; the order chosen affects the split.")
+    w("")
+    w("| step | gm/Id [1/V] | Leff*Weff min [um^2] | factor |")
+    w("|---|---|---|---|")
+
+    def at(corner_prefix, temp, name):
+        hit = [m["value"] for c in corners
+               if c["process"] == corner_prefix and c["temperature_c"] == temp
+               for m in c["measurements"] if m["name"] == name]
+        assert len(hit) == 1, (corner_prefix, temp, name, hit)
+        return hit[0]
+
+    steps = [
+        ("square law, Vov = 0.4 V (assumed)", 2.0 / 0.4),
+        ("simulated device, tt/27 C, 2.0 uA (operating point of this W/L)",
+         at("tt", 27, "gmid_natyp")),
+        ("current at minimum full scale, 1.76 uA", at("tt", 27, "gmid_namin")),
+        ("temperature, -40 C", at("tt", -40, "gmid_namin")),
+        ("process, ff", at("ff", -40, "gmid_namin")),
+    ]
+    prev = None
+    for label, g in steps:
+        a = ((g * sv) ** 2 + sk ** 2) / sig_unit ** 2
+        w(f"| {label} | {g:.3f} | {a:.2f} | "
+          f"{'-' if prev is None else f'{a / prev:.3f}'} |")
+        prev = a
+    w("")
+    w("Each unit must be a separate subcircuit instance in Monte Carlo: the")
+    w("PDK draws delvto/mulu0 once per instance, so `m=N` on one instance gives")
+    w("N cells the same error (probe: spec/sizing/instance-independence-probe.md).")
+    w("")
 
 
 def main() -> int:
@@ -357,80 +508,7 @@ def main() -> int:
       f"Ifs = {N_LIVE_UNITS} x Iu = {IFS*1e3:.3f} mA.")
     w("")
 
-    w("## 4a. Area floor at the worst simulated corner")
-    w("")
-    w(f"gm/Id from `{GMID_RECORD.relative_to(HERE.parent.parent).as_posix()}`")
-    w("(SPICE, diode-connected unit device, five process corners x -40/27/125 C,")
-    w("at the unit current of the minimum full scale, 1.8 mA / 1023). The area")
-    w("is then computed with the PDK mismatch coefficients; it is not a")
-    w("mismatch Monte Carlo.")
-    w("")
-    w("| device | W/L [um] | worst gm/Id [1/V] | corner | Leff*Weff min for "
-      f"{sig_unit*100:.2f} % [um^2] |")
-    w("|---|---|---|---|---|")
-    floors = {}
-    for dev, fl in (("n", "nfet_03v3"), ("p", "pfet_03v3")):
-        for geo, wl in (("a", "2.6/10.3"), ("b", "2.3/11.2")):
-            g, corner = worst_gmid(f"gmid_{dev}{geo}min")
-            par_vth, par_k, _, _ = PDK_MM[fl]
-            a = ((g * 0.7071 * par_vth) ** 2
-                 + (0.7071 * par_k) ** 2) / sig_unit ** 2
-            floors[(fl, geo)] = (a, g)
-            w(f"| {fl} | {wl} | {g:.3f} | {corner} | {a:.2f} |")
-    a_pick, g_pick = floors[("nfet_03v3", "a")]
-    w("")
-    w(f"Spec floor (nfet_03v3, W/L <= 2.6/10.3): {a_pick:.2f} um^2. Array gate area: "
-      f"{N_LIVE_UNITS} x {a_pick:.2f} um^2 = {N_LIVE_UNITS*a_pick:.0f} um^2 = "
-      f"{N_LIVE_UNITS*a_pick*1e-6:.4f} mm^2 of effective gate area (layout area")
-    w("is several times this; not estimated here).")
-    ga = importlib.util.spec_from_file_location(
-        "gen_analog", HERE.parent.parent / "design" / "gen_analog.py")
-    cs = importlib.util.module_from_spec(ga)
-    ga.loader.exec_module(cs)
-    _, _, par_l, par_w = PDK_MM["nfet_03v3"]
-    drawn = ((float(cs.CS["W"].rstrip("u")) - par_w * 1e6)
-             * (float(cs.CS["L"].rstrip("u")) - par_l * 1e6))
-    sk = 0.7071 * PDK_MM["nfet_03v3"][1]
-    sv = 0.7071 * PDK_MM["nfet_03v3"][0]
-    w(f"The cell drawn under decision record 0006 has Leff*Weff = {drawn:.2f} um^2, "
-      f"which is {100*math.hypot(g_pick*sv, sk)/math.sqrt(drawn):.2f} % sigma")
-    w("at the same corner.")
-    w("")
-    w("### Why the floor moved from the square-law estimate")
-    w("")
-    w("One factor at a time, nfet_03v3 at W/L 2.6/10.3. Each step multiplies")
-    w("the floor of the step above; the order chosen affects the split.")
-    w("")
-    w("| step | gm/Id [1/V] | Leff*Weff min [um^2] | factor |")
-    w("|---|---|---|---|")
-    corners = json.loads(GMID_RECORD.read_text())["corners"]
-
-    def at(corner_prefix, temp, name):
-        hit = [m["value"] for c in corners
-               if c["process"] == corner_prefix and c["temperature_c"] == temp
-               for m in c["measurements"] if m["name"] == name]
-        assert len(hit) == 1, (corner_prefix, temp, name, hit)
-        return hit[0]
-
-    steps = [
-        ("square law, Vov = 0.4 V (assumed)", 2.0 / 0.4),
-        ("simulated device, tt/27 C, 2.0 uA (operating point of this W/L)",
-         at("tt", 27, "gmid_natyp")),
-        ("current at minimum full scale, 1.76 uA", at("tt", 27, "gmid_namin")),
-        ("temperature, -40 C", at("tt", -40, "gmid_namin")),
-        ("process, ff", at("ff", -40, "gmid_namin")),
-    ]
-    prev = None
-    for label, g in steps:
-        a = ((g * sv) ** 2 + sk ** 2) / sig_unit ** 2
-        w(f"| {label} | {g:.3f} | {a:.2f} | "
-          f"{'-' if prev is None else f'{a / prev:.3f}'} |")
-        prev = a
-    w("")
-    w("Each unit must be a separate subcircuit instance in Monte Carlo: the")
-    w("PDK draws delvto/mulu0 once per instance, so `m=N` on one instance gives")
-    w("N cells the same error (probe: spec/sizing/instance-independence-probe.md).")
-    w("")
+    report_gmid(w)
 
     w("## 5. Output impedance for SFDR (first-order model)")
     w("")

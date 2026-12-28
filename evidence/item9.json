@@ -94,7 +94,7 @@
         "role": "testbench",
         "path": "spec/sizing/size.py",
         "passed": true,
-        "content_hash": "sha256:f0a71d6de43f76258f6e599bdf518ef5bf8aa30c5165f56e1c2efb46e390314c"
+        "content_hash": "sha256:9823c8e5edda594ec1f779986d3a54707b5a0968c871fcddad9de3efac08e14e"
       },
       {
         "check": "command",

@@ -72,7 +72,7 @@ random mismatch, Vds mismatch, gradient and IR drop.
 |---|---|---|
 | systematic (operating-point) ratio error | about 0.0003 % | simulated at **one corner only** (ss, -40 C, 2.97 V), `sim/mirror/records/20261224-090024-single.md`; the 45-corner grid has **not run** |
 | random mismatch, 3 sigma, 10 reference units against 1023 array units | 0.48 % at the area floor (0.67 % on the drawn cell) | analytic: 3 x sigma_u x sqrt(1/10 + 1/1023), sigma_u = 0.50 % (0.70 %), source devices only |
-| gradient across reference and array, ground and bias-line IR drop | unbounded | no placement of the reference devices and no extraction |
+| gradient across reference and array, ground and bias-line IR drop | unbounded | reference devices are placed, but no gradient bound or distributed rail extraction is available |
 
 The simulated systematic term is near zero by construction: reference and
 output legs have the same current density in both stacked devices, and the
@@ -80,6 +80,13 @@ devices are ideal copies. The 45-corner grid in `sim/mirror/request.json`
 must still run (see `sim/mirror/README.md`). Even that grid covers only the
 systematic term. The unused budget gives no bound on gradient or IR drop.
 A cell or cascode resize that changes the density match requires a rerun.
+
+The [layout generator](../../layout/gen_array.py) places the reference pairs
+in the bias block above the array. The committed
+[PEX record](../../verification/pex/README.md) uses a single lumped resistance
+per net, so it cannot resolve voltage drop along the ground and bias rails.
+Bounding that drop requires distributed resistance on the critical rails and
+simulation of the extracted network. A spatial-gradient bound is also open.
 
 **Full-scale check, conditional on the mirror budget.** The extremes are
 19 uA x 102.3 x 0.98 = 1.905 mA and 21 uA x 102.3 x 1.02 = 2.191 mA,
@@ -93,7 +100,10 @@ process list stays MOS-only (spec section 1).
 **Mismatch bound: 0.50 % at the worst corner and minimum full scale.** The
 total 0.75 % unit budget is not re-split; the area floor moves instead, from
 26.5 to 53.6 um^2 for `nfet_03v3` at W/L <= 0.252, using the simulated gm/Id
-of `sim/unit-gmid/` (worst 7.17 per volt, ff, -40 C, 1.76 uA).
+of `sim/unit-gmid/` (worst 7.17 per volt, ff, -40 C, 1.76 uA). The sizing
+report checks the archived netlist hash and its source geometry against the
+drawn device. A resize needs matching gm/Id evidence before it gets a
+mismatch estimate.
 
 The move from 26.5 um^2 has four factors (sizing output section 4a): the drawn
 W/L never sits at the assumed Vov of 0.4 V (at tt, 27 C, 2.0 uA it reads 5.24
