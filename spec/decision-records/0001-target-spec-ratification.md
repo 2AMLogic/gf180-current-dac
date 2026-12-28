@@ -63,8 +63,8 @@ claims nothing about meeting it.
 | DNL | sizing model only | same as INL |
 | SFDR | none; section 5 is a requirement derivation | transient simulation of the block |
 | Power | none; a budget | derivation and simulation |
-| Full-scale current | arithmetic budget (DR-0011); systematic mirror ratio simulated at one corner only (`sim/mirror/`) | the mirror `PVT` grid; bias loop simulation; mirror gradient and IR drop from layout |
-| Reference current input | arithmetic budget (DR-0011) | bias loop simulation with the external resistor; pad leakage of the chosen pad cell |
+| Full-scale current | conditional budget (DR-0011); systematic mirror ratio simulated at one corner only (`sim/mirror/`) | the mirror `PVT` grid; bias loop simulation; bounds on mirror gradient and IR drop from layout |
+| Reference current input | conditional budget (DR-0011); offset unbounded at the low end of the reference window (I10) | bias loop simulation across the bandgap window with the external resistor; pad leakage of the chosen pad cell |
 | Unit-cell source mismatch and gate area | analytic, from PDK coefficients and a simulated gm/Id | unit-cell mismatch Monte Carlo |
 
 ### Divergence from current-domain siblings
@@ -76,7 +76,8 @@ targets, not demonstrated**, so that layout and array work have a fixed
 requirement to be graded against and agents cannot relax it. The cost is that
 a ratified row here carries less evidence than a ratified row in those
 siblings. The operator may instead hold rows 4, 5 and 12 DRAFT until the Monte
-Carlo exists; this record does not decide that for the operator.
+Carlo exists; this record does not decide that for the operator. SFDR (row 6)
+is also a design target pending block-level transient simulation.
 
 ## Amendment 2026-10-24: review route (process text only)
 

@@ -1,5 +1,6 @@
 """Run: python3 -m unittest discover -s spec/tests"""
 
+import re
 import sys
 import tempfile
 import unittest
@@ -159,6 +160,35 @@ class Check(unittest.TestCase):
 
     def test_real_spec(self):
         self.assertEqual(check_spec.check(), [])
+
+
+class ReferenceBudget(unittest.TestCase):
+    def test_resistor_current_and_conditional_sum(self):
+        spec = check_spec.SPEC_DIR
+        rows = check_spec.table_rows(
+            (spec / "target-spec.md").read_text(), "## 1. Parameter table", "## 2.")
+        reference = next(row for row in rows if row[0] == "Reference current input")
+        low, nominal, high = (float(cell.split()[0]) for cell in reference[1:4])
+        initial, tcr = map(float, re.search(
+            r"\+/-([\d.]+) % initial tolerance at 27 C and max absolute TCR (\d+) ppm/K",
+            reference[4]).groups())
+        record = (spec / "decision-records/0011-reference-budget-and-worst-corner-mismatch.md")
+        budget = check_spec.table_rows(record.read_text(), "| Term | Size", "The bandgap window")
+        bandgap, offset, resistor, leakage, total = (
+            float(row[1].split()[0]) for row in budget)
+
+        for temperature in (-40, 125):
+            drift = abs(temperature - 27) * tcr * 1e-6
+            for sign in (-1, 1):
+                ratio = (1 + sign * initial / 100) * (1 + sign * drift)
+                self.assertLessEqual(abs(ratio - 1), 0.01)
+                self.assertLessEqual(100 * abs(1 / ratio - 1), resistor)
+                current = nominal * ((1 - sign * (bandgap + offset) / 100) / ratio
+                                     - sign * leakage / 100)
+                self.assertLessEqual(low, current)
+                self.assertLessEqual(current, high)
+        self.assertAlmostEqual(bandgap + offset + resistor + leakage, total)
+        self.assertLessEqual(total, 5)
 
 
 class Geometry(unittest.TestCase):

@@ -43,12 +43,12 @@ content: the reference and full-scale budget and the mismatch bound.
 - Rows that are targets without demonstration: see the disposition table in
   DR-0001.
 - The drawn unit cell is below the area floor of DR-0011.
-- Pad leakage at the external-resistor node is a requirement with no pad cell
-  behind it, and the gradient and IR-drop share of the mirror budget has no
-  layout behind it (DR-0011).
-- The mirror PVT grid (`sim/mirror/request.json`) has not run.
-- INL, DNL and mismatch rows are offered without Monte Carlo, unlike the
-  current-domain siblings (DR-0001).
+- Reference current is a conditional budget. The opamp offset is unbounded
+  at the low end of the bandgap window (I10), and pad leakage is unverified.
+- Full scale is a conditional budget. Gradient and IR drop are unbounded
+  (DR-0011), and the mirror PVT grid (`sim/mirror/request.json`) has not run.
+- INL, DNL, SFDR and unit-cell mismatch are design targets, not demonstrated
+  (DR-0001). The smoke Monte Carlo uses a placeholder device.
 
 ## Spec rows under review
 

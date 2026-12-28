@@ -4,11 +4,10 @@
   [DR-0001](decision-records/0001-target-spec-ratification.md). Until then every
   row is a proposal, and the README says so.
 - **Date drafted**: 2026-10-17 (issue #2)
-- **Evidence class**: every number below is a requirement, a budget, or the
-  output of the sizing model (`spec/sizing/size.py`). **Nothing here is
-  measured, and nothing here is a SPICE result** except the one probe in
-  `spec/sizing/instance-independence-probe.md`, which is a single-corner
-  simulation and says so.
+- **Evidence class**: requirements, budgets and sizing estimates
+  (`spec/sizing/size.py`). The cited SPICE results cover individual devices,
+  the instance-independence probe and a single mirror corner. No silicon
+  measurements are claimed.
 - **PDK**: gf180mcuD, revision pinned in `sim/pdk.json`
   (`f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`).
 
@@ -17,9 +16,9 @@
 Corner set `PVT` means: process `tt/ff/ss/fs/sf` (PDK sections
 `typical/ff/ss/fs/sf`), supply 2.97 to 3.63 V (3.3 V -/+10 %), temperature -40
 to +125 C, plus local mismatch where the row says so. Where a row involves the reference
-current, the set also includes the external bias resistor at both ends of its
-+/-1 % tolerance (DR-0011; it is off-chip, so the PDK resistor corners do not
-apply to it). The process list is MOS-only because no on-chip resistor or
+current, test both extremes of the external bias resistor at each temperature
+(initial tolerance and drift per DR-0011). The PDK resistor corners do not
+apply to it. The process list is MOS-only because no on-chip resistor or
 capacitor of this block's design enters a graded row: the bias resistor and the
 50 ohm loads are off-chip, and the drawn analog netlists hold MOS devices only.
 Interconnect parasitics come from extraction (signoff row), and passives inside
@@ -36,8 +35,8 @@ is the graded tier; fallback and stretch values are in section 2.
 | INL, endpoint-corrected | -0.5 LSB | 0 | +0.5 LSB | sigma-yield: >= 99.7 % of Monte Carlo samples have max abs INL <= 0.5 LSB (section 4) | PVT x mismatch x gradient |
 | DNL | -0.5 LSB | 0 | +0.5 LSB | same samples, max abs DNL <= 0.5 LSB; model p99.7 is 0.20 LSB at the sizing point | PVT x mismatch x gradient |
 | SFDR | 60 dBc | n/a | n/a | tone at 45 MHz (0.45 fs, coherent bin), amplitude 0 dBFS and -6 dBFS, 100 MS/s; also graded at 10 MHz; differential, into the load below | PVT, mismatch on |
-| Full-scale current | 1.8 mA | 2.05 mA | 2.2 mA | per output, all unary and binary cells on, untrimmed and uncalibrated, reference input anywhere in its row; includes +/-2 % mirror error (budget, DR-0011) | PVT |
-| Output load | 50 ohm | 50 ohm | 50 ohm | off-chip resistor from each output to the rail opposite the cell polarity; differential full scale +/-102 mV across 2 x 50 ohm at typ | n/a |
+| Full-scale current | 1.8 mA | 2.05 mA | 2.2 mA | per output, all unary and binary cells on, untrimmed and uncalibrated, reference input anywhere in its row; +/-2 % mirror budget **not shown** (DR-0011) | PVT |
+| Output load | 50 ohm | 50 ohm | 50 ohm | exact test condition: ideal off-chip resistor from each output to the rail opposite the cell polarity; differential full scale +/-102 mV across 2 x 50 ohm at typ | n/a |
 | Output compliance | rail -0.15 V | rail -0.1 V | rail | cell stack stays saturated with the output node anywhere in this range; at 2.97 V the node sits at 2.82 V at the low end | PVT |
 | Unit output impedance (DC) | 12.8 Mohm | n/a | n/a | one LSB cell, all cells on gives >= 12.5 kohm total; derived from SFDR (section 5) | PVT |
 | Code-dependent output capacitance | n/a | n/a | 283 fF | per output, the part that changes with code, at 45 MHz (section 5) | PVT |
@@ -45,7 +44,7 @@ is the graded tier; fallback and stretch values are in section 2.
 | Unit-cell gate area (Leff x Weff) | 53.6 um^2 (nfet_03v3) | n/a | n/a | for W/L <= 0.252 (2.6/10.3), from the simulated worst-corner gm/Id (section 4, DR-0011); a larger W/L or a pfet source must re-derive it | PVT |
 | Supply and devices | 2.97 V | 3.3 V | 3.63 V | 3.3 V devices only (nfet_03v3 / pfet_03v3); 5 V devices not used (DR-0002) | PVT |
 | Power | n/a | 25 mW | 30 mW | budget at full scale, 100 MS/s, whole block excluding the reference input; output stage alone is 6.75 mW at typ (2.046 mA x 3.3 V); remainder is bias, drivers and decoder | typ at tt/27 C/3.3 V; max at ff/125 C/3.63 V |
-| Reference current input | 19 uA | 20 uA | 21 uA | boundary input, mirrored 1023:10 = 102.3 into the array; made by the bias loop from the bandgap voltage and an external 60 kohm +/-1 % resistor; assumes at most 100 nA of pad and board leakage into the resistor node (DR-0011) | PVT |
+| Reference current input | 19 uA | 20 uA | 21 uA | boundary input, mirrored 1023:10 = 102.3 into the array; bias loop uses the bandgap and an external 60 kohm resistor with +/-0.5 % initial tolerance at 27 C and max absolute TCR 25 ppm/K; pad and board leakage magnitude <= 100 nA; offset unbounded over the reference window (DR-0011) | PVT |
 | Switching sequence | n/a | inout-pairs | n/a | section 6 | n/a |
 | Signoff | DRC + LVS clean, post-layout re-verified | n/a | n/a | gate for the layout issues, not a result | PVT for the re-verification |
 
@@ -54,13 +53,16 @@ reference-current numbers are **budgets proposed here, not derived**: no
 schematic exists yet. They are open to revision only through a superseding
 decision record after ratification.
 
-**Evidence status.** A row is a requirement, not a claim that it is met. These
-rows are not demonstrated; DR-0001 lists what each lacks: update rate (partial:
-provisional digital static timing only), INL and DNL (model only), SFDR (no
-simulation), power (no derivation or simulation), full-scale current and
-reference current input (arithmetic budget only). The mismatch bound of the
-unit-cell rows is analytic, from the PDK coefficients and a simulated gm/Id;
-no unit-cell mismatch Monte Carlo has been run.
+**Evidence status.** Rows 4, 5, 6 and 12 (INL, DNL, SFDR and unit-cell source
+mismatch) are **design targets, not demonstrated**. INL and DNL use the sizing
+model. SFDR has no block simulation. The mismatch estimate uses PDK coefficients
+and simulated gm/Id. The placeholder smoke Monte Carlo does not test the unit cell.
+
+Rows 7 and 16 (full-scale and reference current) are **not shown**. The
+mirror grid has not run, gradient and IR drop are unbounded, and the bias
+loop has no offset bound over the full bandgap window. Update rate has
+provisional digital timing only and power is a budget. See DR-0001 for
+the evidence still needed.
 
 ## 2. Tiers (README reconciliation)
 
