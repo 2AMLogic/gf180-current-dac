@@ -6,8 +6,8 @@
 - **Date drafted**: 2026-10-17 (issue #2)
 - **Evidence class**: requirements, budgets and sizing estimates
   (`spec/sizing/size.py`). The cited SPICE results cover individual devices,
-  the instance-independence probe and a single mirror corner. No silicon
-  measurements are claimed.
+  the instance-independence probe and the 45-corner systematic mirror grid.
+  No silicon measurements are claimed.
 - **PDK**: gf180mcuD, revision pinned in `sim/pdk.json`
   (`f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`).
 
@@ -59,8 +59,9 @@ model. SFDR has no block simulation. The mismatch estimate uses PDK coefficients
 and simulated gm/Id. The placeholder smoke Monte Carlo does not test the unit cell.
 
 Rows 7 and 16 (full-scale and reference current) are **not shown**. The
-mirror grid has not run, gradient and IR drop are unbounded, and the bias
-loop has no offset bound over the full bandgap window. Update rate has
+mirror grid has run (its systematic term is at most 0.017 %, DR-0011), but
+gradient and IR drop are unbounded, and the bias loop has no offset bound
+over the full bandgap window. Update rate has
 provisional digital timing only and power is a budget. See DR-0001 for
 the evidence still needed.
 
