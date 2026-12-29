@@ -85,4 +85,8 @@ it meets 12.8 Mohm at all 45 corners and 19/20/21 uA, worst 9.49 Gohm at ff,
 Schematic level only: no mismatch and no extraction. M2's size is still an
 assumption (it was not optimised), and the switch capacitance, full-scale and
 mismatch statements above are unaffected. The result is for the current M1;
-rerun `sim/unit-rout/` after a resize.
+rerun `sim/unit-rout/` after a resize. The deterministic PVT result is for
+the drawn cell with mismatch disabled. The Monte Carlo requirement in
+Consequences still applies to any statistical, mismatch-qualified impedance
+claim (T1 item 6), which needs a separate unit-cell mismatch run and
+associated yield analysis.
