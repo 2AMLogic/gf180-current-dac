@@ -4,7 +4,8 @@
 - **Date**: 2026-12-24
 - **Decided by**: pending operator ratification (with DR-0001). Raised by the
   EE-key review of the ratification packet (PR #29, findings F1 to F3).
-  Revised 2026-12-28 for the EE review at `ccc2990`.
+  Revised 2026-12-28 for the EE review at `ccc2990`, and again on 2026-12-28
+  for the 45-corner mirror grid (#273).
 
 ## Context
 
@@ -70,16 +71,23 @@ random mismatch, Vds mismatch, gradient and IR drop.
 
 | Contribution | Size | Basis |
 |---|---|---|
-| systematic (operating-point) ratio error | about 0.0003 % | simulated at **one corner only** (ss, -40 C, 2.97 V), `sim/mirror/records/20261224-090024-single.md`; the 45-corner grid has **not run** |
+| systematic (operating-point) ratio error | at most 0.017 % | simulated over the 45-corner grid (5 process x 3 temperatures x 3 supplies, 3 reference currents), batch job `klt-sim-224f581c0b2a`, `sim/mirror/records/20261228-182505-corners.md`; worst at ff, 3.63 V, 125 C, 19 uA |
 | random mismatch, 3 sigma, 10 reference units against 1023 array units | 0.48 % at the area floor (0.67 % on the drawn cell) | analytic: 3 x sigma_u x sqrt(1/10 + 1/1023), sigma_u = 0.50 % (0.70 %), source devices only |
 | gradient across reference and array, ground and bias-line IR drop | unbounded | reference devices are placed, but no gradient bound or distributed rail extraction is available |
 
 The simulated systematic term is near zero by construction: reference and
 output legs have the same current density in both stacked devices, and the
 devices are ideal copies. The 45-corner grid in `sim/mirror/request.json`
-must still run (see `sim/mirror/README.md`). Even that grid covers only the
-systematic term. The unused budget gives no bound on gradient or IR drop.
-A cell or cascode resize that changes the density match requires a rerun.
+ran as batch job `klt-sim-224f581c0b2a` (45 of 45 units passed,
+`sim/mirror/records/20261228-182505-corners.md`). Its worst absolute error is
+0.017 % of the ratio, both with the 50 ohm load (102.3174 at ff, 3.63 V,
+125 C, 19 uA) and with the compliance load (102.3171 at the same corner and
+current). Every ratio is above 102.3 except at ss and sf at 2.97 V, where it
+is at most 0.0003 below; the one-corner record
+`sim/mirror/records/20261224-090024-single.md` is that best corner. The grid
+covers only the systematic term. The unused budget gives no bound on gradient
+or IR drop. A cell or cascode resize that changes the density match requires
+a rerun.
 
 The [layout generator](../../layout/gen_array.py) places the reference pairs
 in the bias block above the array. The committed

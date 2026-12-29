@@ -46,7 +46,8 @@ content: the reference and full-scale budget and the mismatch bound.
 - Reference current is a conditional budget. The opamp offset is unbounded
   at the low end of the bandgap window (I10), and pad leakage is unverified.
 - Full scale is a conditional budget. Gradient and IR drop are unbounded
-  (DR-0011), and the mirror PVT grid (`sim/mirror/request.json`) has not run.
+  (DR-0011); the mirror PVT grid (`sim/mirror/request.json`) has run, with a
+  worst systematic error of 0.017 %, and bounds neither.
 - INL, DNL, SFDR and unit-cell mismatch are design targets, not demonstrated
   (DR-0001). The smoke Monte Carlo uses a placeholder device.
 
@@ -84,7 +85,7 @@ section 1, by name:
 | [`validation-plan.md`](validation-plan.md) | bounded, unrun validation items; each needs separate authorization |
 | [`sizing/`](sizing/) | sizing model, its generated output, and the instance-independence probe |
 | [`../sim/unit-gmid/`](../sim/unit-gmid/) | simulated unit-device gm/Id over process and temperature (DR-0011) |
-| [`../sim/mirror/`](../sim/mirror/) | simulated systematic mirror ratio, one corner of 45 recorded; the grid is unrun (DR-0011) |
+| [`../sim/mirror/`](../sim/mirror/) | simulated systematic mirror ratio over 45 corners, worst absolute error 0.017 %; systematic term only (DR-0011) |
 | [`../verification/sta/`](../verification/sta/) | provisional digital static timing |
 
 ## Review record
