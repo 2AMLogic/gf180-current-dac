@@ -67,7 +67,7 @@ It says nothing about SFDR or the output capacitance row.
 Rows 7 and 16 (full-scale and reference current) are **not shown**. The
 mirror grid has run (its systematic term is at most 0.017 %, DR-0011), but
 gradient is unbounded, the computed rail voltage drop of the drawn layout is
-7.4 % of the ratio at its bound (DR-0011), and the bias loop has no offset bound
+7.5 % of the ratio in the worst modelled case (DR-0011), and the bias loop has no offset bound
 over the full bandgap window. Update rate has
 provisional digital timing only and power is a budget. See DR-0001 for
 the evidence still needed.
@@ -180,11 +180,11 @@ sigma_u total = 0.75 %, inout-pairs sequence): yield 99.92 %, p99.7 max abs
 INL 0.446 LSB, p99.7 max abs DNL 0.199 LSB. With the raster sequence the same
 point yields 35.66 %: the sequence, not the mismatch, is what the gradient
 punishes. The current-source device alone gets 0.50 %; the other 0.56 %
-(quadrature) is left for cascode, switch and bias-line IR drop. Cascode and
-switch are not modelled. IR drop is computed for the drawn layout
-(`verification/rail-ir/`, DR-0011), and it is a deterministic pattern, not a
-term to add in quadrature: at its bound it alone gives 0.63 LSB endpoint INL and
-0.94 LSB DNL, outside the 0.5 LSB limits, mostly from the `vss` mesh (the bias
+(quadrature) is left for the random cascode and switch terms, which are not
+modelled. Rail IR drop is not part of that allowance: it is a deterministic
+pattern, applied per unit cell before the codes are scored
+(`verification/rail-ir/`, DR-0011). In the worst modelled case it alone gives
+0.67 LSB endpoint INL and 0.99 LSB DNL, outside the 0.5 LSB limits, mostly from the `vss` mesh (the bias
 lines carry no current into the array). **The yield above does not include it
 and does not apply to the drawn rails.**
 

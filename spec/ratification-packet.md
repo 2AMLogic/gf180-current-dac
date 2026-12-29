@@ -46,8 +46,8 @@ content: the reference and full-scale budget and the mismatch bound.
 - Reference current is a conditional budget. The opamp offset is unbounded
   at the low end of the bandgap window (I10), and pad leakage is unverified.
 - Full scale is a conditional budget. Gradient is unbounded. The computed rail
-  voltage drop of the drawn layout is 7.4 % of the mirror ratio at its bound and
-  exceeds the +/-2 % mirror budget; alone it gives 0.63 LSB INL and 0.94 LSB
+  voltage drop of the drawn layout is 7.5 % of the mirror ratio in the worst modelled case and
+  exceeds the +/-2 % mirror budget; alone it gives 0.67 LSB INL and 0.99 LSB
   DNL (DR-0011, `verification/rail-ir/`). The mirror PVT grid
   (`sim/mirror/request.json`) has run, with a worst systematic error of 0.017 %,
   and covers neither.

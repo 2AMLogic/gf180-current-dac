@@ -27,6 +27,7 @@ import json
 import os
 import re
 import sys
+from unittest import mock
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -55,7 +56,16 @@ class TestPerEntrySkipContract(unittest.TestCase):
     def tearDown(self):
         check_ci.TESTS = self._saved
 
-    def test_skippable_exit2_is_skip(self):
+    def test_skippable_exit2_with_klayout_installed_is_error(self):
+        # e.g. a missing script or an obsolete flag
+        check_ci.TESTS = [(stub("import sys; sys.exit(2)"), True)]
+        errors = []
+        with mock.patch.object(check_ci, "klayout_missing", return_value=False):
+            check_ci.check_tests(errors)
+        self.assertEqual(len(errors), 1)
+
+    @mock.patch.object(check_ci, "klayout_missing", return_value=True)
+    def test_skippable_exit2_is_skip(self, _):
         check_ci.TESTS = [(stub("import sys; sys.exit(2)"), True)]
         errors = []
         check_ci.check_tests(errors)

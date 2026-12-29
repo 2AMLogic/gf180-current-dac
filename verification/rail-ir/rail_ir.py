@@ -8,7 +8,8 @@
 
 Computed, not measured. Inputs: the committed layout stream, the generator's
 terminal positions (so a resize needs only a rerun), resistances.json,
-layout/switching_sequence.json and the newest sim/unit-gmid record. --check
+layout/switching_sequence.json and the sim/unit-gmid record that
+spec/sizing/size.py reads. --check
 needs the pip `klayout` package (exit 2 without it) and no PDK; --record needs
 the PDK, to verify resistances.json against it.
 """
@@ -35,9 +36,15 @@ TABLE = ROOT / "layout" / "switching_sequence.json"
 I_IREF = 21e-6
 RATIO_HIGH = 1.02
 T_HOT_C, T_COLD_C = 125, -40
+# Low end of the budget, and the nominal load.
+LOW_END = (19e-6, 0.98)
+NOMINAL = (20e-6, 1.0)
+GMID_POINTS = (("gmid_namin", 1.7595), ("gmid_natyp", 2.0))     # measurement, uA
+LEVELS = ("1", "2", "3", "4")
 CONVERGENCE_TOL = 0.02      # coarse vs fine, as a fraction of the largest cell-to-reference drop
 CONSERVATION_TOL = 1e-9     # relative
 RECORD_TOL = 0.005          # relative, newest record vs a fresh solve
+WORST_KEYS = ("ratio_error", "inl_endpoint_lsb", "inl_bestfit_lsb", "dnl_lsb")
 
 
 def _load(name: str, path: Path):
@@ -49,28 +56,43 @@ def _load(name: str, path: Path):
 
 # ------------------------------------------------------------------ inputs
 
+def gmid_evidence() -> tuple[str, dict]:
+    """(record path, {(process, temp_c): measurements}) for the drawn source device.
+
+    Reads the record that spec/sizing/size.py reads, with its netlist-hash and
+    drawn-geometry checks, and requires the whole process x temperature sweep
+    of sim/unit-gmid/request.json.
+    """
+    size = _load("size", ROOT / "spec" / "sizing" / "size.py")
+    drawn = size.geometry_um(size.load_analog(ROOT).CS)
+    try:
+        _, corners = size.load_gmid_evidence(ROOT, drawn)
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from exc
+    req = json.loads((ROOT / "sim" / "unit-gmid" / "request.json").read_text())["corners"]
+    want = {(p["name"], t) for p in req["process"] for t in req["temperature_c"]}
+    got = {}
+    for c in corners:
+        m = {x["name"]: x["value"] for x in c["measurements"] if x["status"] == "pass"}
+        if c["status"] == "pass" and all(name in m for name, _ in GMID_POINTS):
+            got[(c["process"], c["temperature_c"])] = m
+    if set(got) != want:
+        raise SystemExit(f"{size.GMID_RECORD}: incomplete gm/Id sweep, missing {want - set(got)}")
+    return size.GMID_RECORD.as_posix(), got
+
+
 def gmid_at(process: str, temp_c: int) -> float:
-    """Typical-current gm/Id of the drawn source device at one corner of the newest record."""
-    path = ROOT / gmid_worst()["record"]
-    m = re.search(rf"^\| {process} \| {temp_c}C \| [\d.]+ \| ([\d.]+) \|", path.read_text(), re.M)
-    return float(m[1])
+    """gm/Id of the drawn source device at 2.0 uA and one corner."""
+    return gmid_evidence()[1][(process, temp_c)]["gmid_natyp"]
 
 
 def gmid_worst() -> dict:
-    """Largest gm/Id of the drawn source device (column `n a`) in the newest record."""
-    path = sorted((ROOT / "sim" / "unit-gmid" / "records").glob("*.md"))[-1]
-    best = None
-    for line in path.read_text().splitlines():
-        m = re.match(r"\| (tt|ff|ss|fs|sf) \| (-?\d+)C \| ([\d.]+) \| ([\d.]+) \|", line)
-        if m:
-            for col, i_ua in ((3, 1.7595), (4, 2.0)):
-                v = float(m[col])
-                if best is None or v > best["gmid_per_v"]:
-                    best = {"gmid_per_v": v, "process": m[1], "temp_c": int(m[2]),
-                            "id_ua": i_ua, "record": path.relative_to(ROOT).as_posix()}
-    if best is None:
-        raise SystemExit(f"{path}: no gm/Id rows found")
-    return best
+    """Largest gm/Id of the drawn source device over the recorded sweep."""
+    record, corners = gmid_evidence()
+    value, process, temp_c, i_ua = max(
+        (m[name], p, t, i) for (p, t), m in corners.items() for name, i in GMID_POINTS)
+    return {"gmid_per_v": value, "process": process, "temp_c": temp_c,
+            "id_ua": i_ua, "record": record}
 
 
 def resistances() -> dict:
@@ -78,10 +100,37 @@ def resistances() -> dict:
 
 
 def resistance_set(res: dict, metal: str, via: str, temp_c: float):
+    return mix_set(res, {"metal": dict.fromkeys(LEVELS, metal),
+                         "via": dict.fromkeys(LEVELS, via)}, temp_c)
+
+
+def mix_set(res: dict, mix: dict, temp_c: float = T_HOT_C):
+    """Per-level resistances. `mix` {"metal": {level: min|nom|max},
+    "via": {level: min|nom|max|ideal}}. "ideal" is 1e-4 of max and stands for the
+    techlef via minimum of 0 ohm."""
     k = 1 + res["tc1_per_k"] * (temp_c - res["tnom_c"])
-    rsh = {int(lv): r * k for lv, r in res["metal_ohm_per_sq"][metal].items()}
-    rvia = {lv: res["via_ohm_per_cut"][via] * k for lv in (1, 2, 3, 4)}
+    rsh = {int(lv): r * k for lv, r in res["metal_ohm_per_sq"]["max"].items()}
+    rsh.update({int(lv): res["metal_ohm_per_sq"][c][lv] * k for lv, c in mix["metal"].items()})
+    via = res["via_ohm_per_cut"]
+    rvia = {int(lv): (via["max"] * 1e-4 if c == "ideal" else via[c]) * k
+            for lv, c in mix["via"].items()}
     return rsh, rvia
+
+
+def covered_mixes() -> list[dict]:
+    """Every metal level at min or max with every via level at max or ideal (256),
+    and every other via level at nominal with the metal at max (15)."""
+    def mix(metal, via_mask, low):
+        return {"metal": {lv: "min" if metal >> i & 1 else "max" for i, lv in enumerate(LEVELS)},
+                "via": {lv: low if via_mask >> i & 1 else "max" for i, lv in enumerate(LEVELS)}}
+    return ([mix(m, v, "ideal") for m in range(16) for v in range(16)]
+            + [mix(0, v, "nom") for v in range(1, 16)])
+
+
+def mix_label(mix: dict) -> str:
+    low = [f"M{lv} {c}" for lv, c in mix["metal"].items() if c != "max"]
+    low += [f"Via{lv} {c}" for lv, c in mix["via"].items() if c != "max"]
+    return ", ".join(low) if low else "all max"
 
 
 def verify_pdk(res: dict) -> None:
@@ -221,13 +270,15 @@ class Layout:
 
 # ------------------------------------------------------------------ solving
 
-def currents() -> tuple[float, float]:
-    """(per array unit, per reference unit) at the budget's full scale."""
-    return I_IREF / 10 * RATIO_HIGH, I_IREF / 10
+def currents(load=(I_IREF, RATIO_HIGH)) -> tuple[float, float]:
+    """(per array unit, per reference unit) for (reference current, mirror ratio
+    relative to nominal); by default the top of the budget."""
+    iref, ratio = load
+    return iref / 10 * ratio, iref / 10
 
 
-def vss_currents(lay: Layout) -> dict[str, float]:
-    i_cell, i_ref = currents()
+def vss_currents(lay: Layout, load) -> dict[str, float]:
+    i_cell, i_ref = currents(load)
     inj = {f"u{i}": i_cell for i in range(len(lay.units))}
     inj.update({f"r{k}": i_ref for k in range(len(lay.bias))})
     return inj
@@ -236,11 +287,12 @@ def vss_currents(lay: Layout) -> dict[str, float]:
 class Solution:
     """Voltages at every unit for one mesh and resistance set, gm/Id applied."""
 
-    def __init__(self, lay: Layout, nets: dict, rsh, rvia, gmid: float, ground=("pin",)):
+    def __init__(self, lay: Layout, nets: dict, rsh, rvia, gmid: float, ground=("pin",),
+                 load=(I_IREF, RATIO_HIGH)):
         n_u, n_r = len(lay.units), len(lay.bias)
-        i_cell, i_ref = currents()
+        _, i_ref = currents(load)
         net = nets["vss"]
-        inj = vss_currents(lay)
+        inj = vss_currents(lay, load)
         fac = net.factor(rsh, rvia, ground)
         v = fac.solve(inj)
         total = sum(inj.values())
@@ -337,7 +389,7 @@ def convergence(coarse: Solution, fine: Solution) -> float:
 
 
 def solve_bound(lay: Layout):
-    """(coarse, fine, nets_coarse, nets_fine) at the bounding resistance set."""
+    """(coarse, fine, nets_coarse, nets_fine) with every resistance at max."""
     res, gmid = resistances(), gmid_worst()["gmid_per_v"]
     rsh, rvia = resistance_set(res, "max", "max", T_HOT_C)
     out = []
@@ -362,24 +414,72 @@ def sha(path: Path) -> str:
     return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def check_record(fine: dict) -> list[str]:
+def current_inputs(lay: Layout) -> dict:
+    res = resistances()
+    pin = json.loads((ROOT / "sim" / "pdk.json").read_text())
+    return {"gds": {"path": GDS.relative_to(ROOT).as_posix(), "sha256": sha(GDS)},
+            "switching_sequence_sha256": sha(TABLE),
+            "pdk_revision": pin["revision"],
+            "resistances": res,
+            "gmid": gmid_worst(),
+            "i_array_unit_a": currents()[0], "i_reference_unit_a": currents()[1],
+            "connection": {"net": "vss", "label_level_x_y_dbu": list(lay.labels["vss"])}}
+
+
+def differs(a: float, b: float, scale: float | None = None) -> bool:
+    return abs(a - b) > RECORD_TOL * (abs(a) if scale is None else scale)
+
+
+def compare_record(rec: dict, inputs: dict, bound: dict, cells: dict,
+                   worst: dict) -> list[str]:
+    """Everything in a record that the spec consumes, against a fresh solve.
+    `worst` {metric: coarse value at the record's worst-case mix}."""
+    errs = [f"input {key} differs from the record" for key, val in inputs.items()
+            if rec["inputs"].get(key) != val]
+    for key, b in bound.items():
+        # the returned current is checked by conservation, and equals injected_a
+        a = rec["bound"].get(key)
+        if a is None or differs(a, b):
+            errs.append(f"{key} is {a}, a fresh solve gives {b}")
+    flat = lambda t: ([v for row in t["array_rows"] for v in row]
+                      + t["reference_left_to_right"])
+    a, b = flat(rec["vss_at_units"]), flat(cells)
+    scale = max(abs(v) for v in b if v is not None)
+    if len(a) != len(b) or any((x is None) != (y is None)
+                               or (x is not None and differs(x, y, scale))
+                               for x, y in zip(a, b)):
+        errs.append("vss_at_units differs from a fresh solve")
+    for key, b in worst.items():
+        w = rec["worst_case"][key]
+        if differs(w["coarse"], b):
+            errs.append(f"worst-case {key} is {w['coarse']} coarse, a fresh solve gives {b}")
+        if abs(w["value"] - w["coarse"]) > CONVERGENCE_TOL * abs(w["coarse"]):
+            errs.append(f"worst-case {key}: fine {w['value']} and coarse {w['coarse']} differ")
+        if abs(w["value"]) < abs(rec["bound"][key]):
+            errs.append(f"worst-case {key} is smaller than the all-max solve")
+    return errs
+
+
+def check_record(lay: Layout, fine: Solution, nets_coarse: dict) -> list[str]:
     paths = sorted(RECORDS.glob("*.json"))
     if not paths:
         return ["no record under verification/rail-ir/records/"]
     rec = json.loads(paths[-1].read_text())
-    errs = []
-    if rec["inputs"]["gds"]["sha256"] != sha(GDS):
-        errs.append(f"{paths[-1].name} is for another layout stream: rerun with --record "
-                    "and update decision record 0011")
-    if rec["inputs"]["resistances"] != resistances():
-        errs.append(f"{paths[-1].name} used other resistances: rerun with --record")
-    if rec["inputs"]["gmid"] != gmid_worst():
-        errs.append(f"{paths[-1].name} used another gm/Id record: rerun with --record")
-    for key in ("cell_to_cell_v", "ref_to_cell_max_v", "ratio_error", "inl_endpoint_lsb"):
-        a, b = rec["bound"][key], fine[key]
-        if abs(a - b) > RECORD_TOL * abs(a):
-            errs.append(f"{paths[-1].name}: {key} is {a}, a fresh solve gives {b}")
-    return errs
+    res, gmid = resistances(), gmid_worst()["gmid_per_v"]
+    solved, worst = {}, {}
+    for key, w in rec.get("worst_case", {}).items():
+        label = mix_label(w["mix"])
+        if label not in solved:
+            solved[label] = summary(lay, Solution(lay, {"vss": nets_coarse["vss"]},
+                                                  *mix_set(res, w["mix"]), gmid))
+        worst[key] = solved[label][key]
+    if set(worst) != set(WORST_KEYS):
+        errs = ["record has no complete worst_case"]
+    else:
+        errs = compare_record(rec, current_inputs(lay), summary(lay, fine),
+                              cell_tables(lay, fine), worst)
+    return [f"{paths[-1].name}: {e}: rerun with --record and update decision record 0011"
+            for e in errs]
 
 
 # ------------------------------------------------------------------ record
@@ -390,22 +490,24 @@ def extras(lay: Layout, nets: dict) -> dict:
     res, gmid = resistances(), gmid_worst()["gmid_per_v"]
     only = {"vss": nets["vss"]}
     keys = ("cell_to_cell_v", "cell_to_ref_mean_max_v", "ratio_error",
-            "inl_endpoint_lsb", "inl_bestfit_lsb")
+            "inl_endpoint_lsb", "inl_bestfit_lsb", "dnl_lsb")
 
-    def run(rsh, rvia, ground=("pin",), use=only, gm=gmid):
-        s = summary(lay, Solution(lay, use, rsh, rvia, gm, ground))
+    def run(rsh, rvia, ground=("pin",), use=only, gm=gmid, load=(I_IREF, RATIO_HIGH)):
+        s = summary(lay, Solution(lay, use, rsh, rvia, gm, ground, load))
         return {k: s[k] for k in keys}
 
     hot = resistance_set(res, "max", "max", T_HOT_C)
     out = {"conditions": {}, "connection": {}, "without_layer": {}, "wider": {}}
     for label, metal, via, temp, gm in (
-            ("bound: max R at 125 C, largest gm/Id (ff, -40 C)", "max", "max", T_HOT_C, gmid),
+            ("all max: max R at 125 C, largest gm/Id (ff, -40 C)", "max", "max", T_HOT_C, gmid),
             ("same temperature: max R and ff gm/Id at 125 C", "max", "max", T_HOT_C,
              gmid_at("ff", 125)),
             ("same temperature: max R and ff gm/Id at -40 C", "max", "max", T_COLD_C,
              gmid_at("ff", -40)),
-            ("typical: nom R at 25 C, tt gm/Id at 27 C", "nom", "nom", 25, gmid_at("tt", 27))):
+            ("high load: nom R at 25 C, tt gm/Id at 27 C", "nom", "nom", 25, gmid_at("tt", 27))):
         out["conditions"][label] = run(*resistance_set(res, metal, via, temp), use=nets, gm=gm)
+    out["conditions"]["nominal load (20 uA, ratio 1.00): nom R at 25 C, tt gm/Id at 27 C"] = run(
+        *resistance_set(res, "nom", "nom", 25), use=nets, gm=gmid_at("tt", 27), load=NOMINAL)
     for label, ground in (("vss pin label, top rail (assumed)", ("pin",)),
                           ("far end of the top rail", ("top_far",)),
                           ("bottom rail, under the label", ("bottom",)),
@@ -426,16 +528,31 @@ def extras(lay: Layout, nets: dict) -> dict:
         for k in (2, 4, 8, 16):
             rsh = {lv: r / k if lv in layers else r for lv, r in hot[0].items()}
             out["wider"][f"{label} x{k}"] = run(rsh, hot[1])
-    # every mix of each metal and the vias at their lowest or highest value
-    lo = resistance_set(res, "min", "max", T_HOT_C)
-    worst = dict.fromkeys(keys, 0.0)
-    for mask in range(32):
-        rsh = {lv: (lo if mask >> (lv - 1) & 1 else hot)[0][lv] for lv in hot[0]}
-        rvia = {k: v * (tiny if mask & 16 else 1) for k, v in hot[1].items()}
-        r = run(rsh, rvia)
-        worst = {k: max(worst[k], r[k], key=abs) for k in keys}
-    out["layer_mix_worst"] = worst
     return out
+
+
+def worst_cases(lay: Layout, nets_c: dict, nets_f: dict, fine: Solution) -> tuple[dict, dict]:
+    """Largest magnitude of each metric over covered_mixes(), each metric on its
+    own: screened on the coarse `vss` mesh, then solved on the fine mesh of all
+    three nets. Also the low end of the budget at the worst-ratio mix."""
+    res, gmid = resistances(), gmid_worst()["gmid_per_v"]
+    screened = []
+    for mix in covered_mixes():
+        s = Solution(lay, {"vss": nets_c["vss"]}, *mix_set(res, mix), gmid)
+        screened.append((mix, summary(lay, s)))
+    base = summary(lay, fine)
+    solved, worst = {}, {}
+    for key in WORST_KEYS:
+        mix, coarse = max(screened, key=lambda c: abs(c[1][key]))
+        label = mix_label(mix)
+        if label not in solved:
+            solved[label] = summary(lay, Solution(lay, nets_f, *mix_set(res, mix), gmid))
+        value = max(solved[label][key], base[key], key=abs)
+        worst[key] = {"value": value, "coarse": coarse[key], "mix": mix}
+    low = Solution(lay, nets_c, *mix_set(res, worst["ratio_error"]["mix"]), gmid, load=LOW_END)
+    i_cell, i_ref = currents(LOW_END)
+    return worst, {"reference_a": LOW_END[0], "ratio": LOW_END[1], "i_array_unit_a": i_cell,
+                   "i_reference_unit_a": i_ref, "ratio_error": low.ratio_error}
 
 
 def cell_tables(lay: Layout, s: Solution) -> dict:
@@ -452,24 +569,20 @@ def cell_tables(lay: Layout, s: Solution) -> dict:
 
 
 def write_record(lay: Layout, coarse: Solution, fine: Solution, nets_c, nets_f) -> Path:
+    worst, low_end = worst_cases(lay, nets_c, nets_f, fine)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d-%H%M%S")
-    i_cell, i_ref = currents()
     rec = {
-        "schema_version": 1,
+        "schema_version": 2,
         "kind": "computed, not measured",
-        "inputs": {
-            "gds": {"path": GDS.relative_to(ROOT).as_posix(), "sha256": sha(GDS)},
-            "switching_sequence_sha256": sha(TABLE),
-            "resistances": resistances(),
-            "gmid": gmid_worst(),
-            "i_array_unit_a": i_cell, "i_reference_unit_a": i_ref,
-            "connection": {"net": "vss", "label_level_x_y_dbu": lay.labels["vss"]},
-        },
+        "inputs": current_inputs(lay),
         "network": {n: {"nodes_coarse": nets_c[n].n, "nodes_fine": nets_f[n].n} for n in nets_f},
         "checks": {"conservation_relative": abs(fine.returned_a - fine.injected_a) / fine.injected_a,
                    "coarse_vs_fine": convergence(coarse, fine),
                    "coarse_vs_fine_tolerance": CONVERGENCE_TOL},
         "bound": summary(lay, fine),
+        "worst_case": worst,
+        "covered_mixes": len(covered_mixes()),
+        "low_end": low_end,
         "sensitivity": extras(lay, nets_c),
         "vss_at_units": cell_tables(lay, fine),
     }
@@ -485,6 +598,8 @@ def markdown(rec: dict, stamp: str) -> str:
     gm = inp["gmid"]
     mv = lambda v: f"{v * 1e3:.3f} mV"
     pc = lambda v: f"{v * 100:+.3f} %"
+    lsb = lambda v: f"{v:.3f} LSB"
+    low = rec["low_end"]
     lines = [
         f"# Rail voltage-drop record {stamp}", "",
         "**Computed, not measured.** A DC resistor network meshed from the drawn metal of",
@@ -500,7 +615,25 @@ def markdown(rec: dict, stamp: str) -> str:
         "`vss` pin label (top M4 rail)",
         "- Mismatch model: none (deterministic). Monte Carlo samples: 0. Gradient: not modelled.",
         "",
-        "## Bound (max sheet and via resistance at 125 C, largest gm/Id)", "",
+        "## Worst case over the covered resistance mixes (125 C, largest gm/Id)", "",
+        f"{rec['covered_mixes']} mixes: each metal level at min or max with each via level at max",
+        "or ideal (256), and each via level at max or nominal with the metal at max (15 more).",
+        "Each metric takes its own worst mix, solved on the fine mesh. These are the",
+        "largest values over the cases covered, within the fixed-load first-order model;",
+        "resistances between the covered values are not searched.", "",
+        "| quantity | worst | mix (levels not at max) |", "|---|---|---|",
+        *[f"| {name} | **{fmt(rec['worst_case'][k]['value'])}** | "
+          f"{mix_label(rec['worst_case'][k]['mix'])} |" for k, name, fmt in (
+              ("ratio_error", "mirror ratio change", pc),
+              ("inl_endpoint_lsb", "static INL, endpoint", lsb),
+              ("inl_bestfit_lsb", "static INL, best-fit", lsb),
+              ("dnl_lsb", "static DNL", lsb))],
+        "",
+        f"Low end of the budget ({low['reference_a'] * 1e6:.0f} uA, ratio {low['ratio']}): "
+        f"{low['i_array_unit_a'] * 1e6:.3f} uA per array unit, "
+        f"{low['i_reference_unit_a'] * 1e6:.3f} uA per reference unit, ratio change "
+        f"{pc(low['ratio_error'])} at the worst-ratio mix (coarse mesh).", "",
+        "## All sheet and via resistances at max (125 C, largest gm/Id)", "",
         "| quantity | value |", "|---|---|",
         f"| vss at array units, min to max | {mv(b['v_cell_min_v'])} to {mv(b['v_cell_max_v'])} |",
         f"| vss at reference units, min to max | {mv(b['v_ref_min_v'])} to {mv(b['v_ref_max_v'])} |",
@@ -529,23 +662,20 @@ def markdown(rec: dict, stamp: str) -> str:
             f"`{n}` {v['nodes_coarse']} / {v['nodes_fine']}" for n, v in rec["network"].items()),
     ]
     head = ("| case | cell to cell | cell to reference mean | ratio change | INL endpoint | "
-            "INL best-fit |\n|---|---|---|---|---|---|")
+            "INL best-fit | DNL |\n|---|---|---|---|---|---|---|")
     row = lambda k, r: (f"| {k} | {mv(r['cell_to_cell_v'])} | {mv(r['cell_to_ref_mean_max_v'])} | "
                         f"{pc(r['ratio_error'])} | {r['inl_endpoint_lsb']:.3f} | "
-                        f"{r['inl_bestfit_lsb']:.3f} |")
+                        f"{r['inl_bestfit_lsb']:.3f} | {r['dnl_lsb']:.3f} |")
     sens = rec["sensitivity"]
     for title, key in (("Resistance condition", "conditions"),
-                       ("Connection point (bound resistances, coarse mesh, `vss` only)",
+                       ("Connection point (all-max resistances, coarse mesh, `vss` only)",
                         "connection"),
                        ("One layer made ideal (shows which rail carries the drop)",
                         "without_layer"),
                        ("Wider wires: sheet resistance divided by k, vias unchanged "
-                        "(bound resistances, coarse mesh)", "wider")):
+                        "(all-max resistances, coarse mesh)", "wider")):
         lines += ["", f"## {title}", "", head] + [row(k, r) for k, r in sens[key].items()]
-    lines += ["", "## Layer mix", "",
-              "Each of M1 to M4 at its techlef min or max, and the vias at max or ideal",
-              "(32 mixes, hot, coarse mesh). Largest magnitude of each column:", "", head,
-              row("worst over 32 mixes", sens["layer_mix_worst"]), ""]
+    lines.append("")
     return "\n".join(lines)
 
 
@@ -566,7 +696,7 @@ def main() -> int:
     s = summary(lay, fine)
     errs = check_solutions(coarse, fine)
     if a.check:
-        errs += check_record(s)
+        errs += check_record(lay, fine, nets_c)
     for key, val in s.items():
         print(f"{key} = {val}")
     print(f"coarse_vs_fine = {convergence(coarse, fine):.4%}")

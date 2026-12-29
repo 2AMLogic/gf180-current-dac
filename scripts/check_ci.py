@@ -6,10 +6,9 @@ Stdlib only. Run from anywhere; paths resolve against the repo root.
 1. Every committed JSON config / evidence file parses; a missing file is an
    error.
 2. The harness, spec, design and gen_array unit tests and the spec
-   structural check pass. Only an entry explicitly marked skippable may report SKIP (child
-   exit 2 — today only gen_array --check, whose klayout import may be
-   absent as a provisioning gap); any other entry exiting 2 is an error,
-   not a skip.
+   structural check pass. An entry may report SKIP (child exit 2) only if it
+   is explicitly marked skippable (the entries that import klayout) and
+   klayout is not installed; any other exit 2 is an error, not a skip.
 3. Relative links in README.md resolve.
 4. Every `**Issue #N**` / `**PR #N**` citation in WORK_LOG.md resolves to a
    real item of the same kind with the same title. Resolution needs
@@ -20,6 +19,7 @@ Stdlib only. Run from anywhere; paths resolve against the repo root.
    the chip merge queue cannot run the required checks without it, and
    repo-ruleset-policy.py refuses the queue until the trigger exists).
 """
+import importlib.util
 import json
 import os
 import re
@@ -48,7 +48,7 @@ REQUIRED_JSON = [
 # Entries carry the right to skip explicitly: exit 2 means SKIP only where
 # may_skip is True, so a broken invocation (an argparse usage error after a
 # flag rename, say) fails the gate instead of passing as a skip. New entries
-# default to False.
+# default to False. A marked entry still fails if klayout is installed.
 TESTS = [
     ([sys.executable, "-m", "unittest", "design.tests.test_gen_analog",
      "sim.harness.test_check", "spec.tests.test_check_spec",
@@ -79,6 +79,11 @@ LINK_RE = re.compile(r"(?<!\!)\[[^\]]*\]\(([^)\s]+)\)")
 WORK_LOG = "WORK_LOG.md"
 CITE_RE = re.compile(r"\*\*(Issue|PR) #(\d+)\*\*")
 CITE_TITLE_RE = re.compile(r"(?: \((?:closed|open)\))?: (\S.*)")
+
+
+def klayout_missing() -> bool:
+    """The only sanctioned reason to skip: children run this interpreter."""
+    return importlib.util.find_spec("klayout") is None
 
 
 def check_json(errors):
@@ -115,7 +120,7 @@ def check_tests(errors):
     for cmd, may_skip in TESTS:
         label = " ".join(cmd[1:])
         rc = subprocess.run(cmd, cwd=ROOT).returncode
-        if rc == 2 and may_skip:
+        if rc == 2 and may_skip and klayout_missing():
             print(f"SKIP   {label}")
         elif rc != 0:
             errors.append(f"{label} failed")

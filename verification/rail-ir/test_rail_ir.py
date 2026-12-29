@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Analytic tests of the rail mesher and solver (exit 2 without klayout)."""
 
+import copy
 import sys
 import unittest
 from pathlib import Path
@@ -99,6 +100,51 @@ class Linearity(unittest.TestCase):
         delta = [0.0] * 1008 + [0.0] * 7 + [0.01] * 8      # the 8-unit group
         got = rail_ir.linearity(_Lay(), delta)
         self.assertAlmostEqual(got["inl_endpoint_lsb"], 0.08, delta=0.002)
+
+
+class Freshness(unittest.TestCase):
+    """compare_record() against a record that matches, then one change at a time."""
+
+    def setUp(self):
+        self.inputs = {"switching_sequence_sha256": "sha256:a", "pdk_revision": "r1"}
+        self.bound = {"dnl_lsb": 0.9, "ratio_error": -0.07}
+        self.cells = {"array_rows": [[None, 20.0, 30.0]], "reference_left_to_right": [10.0]}
+        self.worst = {"dnl_lsb": 1.0}
+        self.rec = copy.deepcopy({
+            "inputs": self.inputs, "bound": self.bound, "vss_at_units": self.cells,
+            "worst_case": {"dnl_lsb": {"value": 1.0, "coarse": 1.0}}})
+
+    def errors(self):
+        return rail_ir.compare_record(self.rec, self.inputs, self.bound, self.cells, self.worst)
+
+    def test_matching_record_passes(self):
+        self.assertEqual(self.errors(), [])
+
+    def test_each_stale_item_fails(self):
+        clean = copy.deepcopy(self.rec)
+        for path, value in (
+                (("bound", "dnl_lsb"), 0.0),
+                (("vss_at_units", "array_rows", 0, 1), 21.0),
+                (("inputs", "switching_sequence_sha256"), "sha256:b"),
+                (("inputs", "pdk_revision"), "r2"),
+                (("worst_case", "dnl_lsb", "coarse"), 0.95),
+                (("worst_case", "dnl_lsb", "value"), 0.0)):
+            self.rec = copy.deepcopy(clean)
+            at = self.rec
+            for key in path[:-1]:
+                at = at[key]
+            at[path[-1]] = value
+            self.assertTrue(self.errors(), path)
+
+
+class Mixes(unittest.TestCase):
+    def test_each_via_level_varies_alone(self):
+        mixes = rail_ir.covered_mixes()
+        self.assertEqual(len(mixes), 271)
+        labels = {rail_ir.mix_label(m) for m in mixes}
+        for level in range(1, 5):
+            self.assertIn(f"Via{level} nom", labels)
+            self.assertIn(f"Via{level} ideal", labels)
 
 
 if __name__ == "__main__":
