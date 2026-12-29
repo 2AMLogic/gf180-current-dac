@@ -58,6 +58,12 @@ mismatch) are **design targets, not demonstrated**. INL and DNL use the sizing
 model. SFDR has no block simulation. The mismatch estimate uses PDK coefficients
 and simulated gm/Id. The placeholder smoke Monte Carlo does not test the unit cell.
 
+The unit output impedance row (DC) has schematic-level simulated evidence for
+the drawn, not yet resized, cell: worst 9.49 Gohm over 45 corners and
+19/20/21 uA, no mismatch and no extraction
+([record](../sim/unit-rout/records/20261229-165811-corners.md)).
+It says nothing about SFDR or the output capacitance row.
+
 Rows 7 and 16 (full-scale and reference current) are **not shown**. The
 mirror grid has run (its systematic term is at most 0.017 %, DR-0011), but
 gradient and IR drop are unbounded, and the bias loop has no offset bound
@@ -228,8 +234,10 @@ cell design; neither is a result.
   about 2.5x more gate area for the same sigma (sizing output section 4),
   need a 5 V supply the README does not offer, and the issue asks for them
   only if they help output impedance enough to justify it; with a cascode the
-  3.3 V stack reaches the 12.8 Mohm requirement without that cost, to be
-  confirmed in the cell schematic.
+  3.3 V stack reaches the 12.8 Mohm requirement without that cost. A
+  schematic-level simulation of the drawn cell (no mismatch, no extraction)
+  meets it over 45 corners and 19/20/21 uA, worst 9.49 Gohm
+  ([record](../sim/unit-rout/records/20261229-165811-corners.md)).
 - Topology: cascoded current source with a switch above the cascode, so the
   switch drain capacitance sits behind the cascode. Required outputs:
   Z_u >= 12.8 Mohm, code-dependent C <= 283 fF per output, all at PVT.

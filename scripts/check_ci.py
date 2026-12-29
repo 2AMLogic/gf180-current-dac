@@ -56,6 +56,7 @@ TESTS = [
      "scripts.tests.test_check_signoff", "scripts.tests.test_check_signoff_pins",
      "scripts.tests.test_check_decoder_sta_coverage",
       "design.tests.test_prim_params"], False),
+    ([sys.executable, "sim/unit-rout/test_record.py"], False),
     ([sys.executable, "spec/check_spec.py"], False),
     ([sys.executable, "design/gen_analog.py", "--check"], False),
     # klayout absent at import time is a provisioning gap, not a failure (#87).
