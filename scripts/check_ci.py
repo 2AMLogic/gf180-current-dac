@@ -61,6 +61,11 @@ TESTS = [
     ([sys.executable, "design/gen_analog.py", "--check"], False),
     # klayout absent at import time is a provisioning gap, not a failure (#87).
     ([sys.executable, "layout/gen_array.py", "--check"], True),
+    # Rail voltage drop (#279): analytic mesher tests, then conservation, coarse
+    # vs fine mesh and record freshness on the committed stream. Both need only
+    # the pip klayout.
+    ([sys.executable, "verification/rail-ir/test_rail_ir.py"], True),
+    ([sys.executable, "verification/rail-ir/rail_ir.py", "--check"], True),
 ]
 LINK_DOCS = ["README.md"]
 LINK_RE = re.compile(r"(?<!\!)\[[^\]]*\]\(([^)\s]+)\)")

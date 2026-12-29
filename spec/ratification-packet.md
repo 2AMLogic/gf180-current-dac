@@ -45,9 +45,12 @@ content: the reference and full-scale budget and the mismatch bound.
 - The drawn unit cell is below the area floor of DR-0011.
 - Reference current is a conditional budget. The opamp offset is unbounded
   at the low end of the bandgap window (I10), and pad leakage is unverified.
-- Full scale is a conditional budget. Gradient and IR drop are unbounded
-  (DR-0011); the mirror PVT grid (`sim/mirror/request.json`) has run, with a
-  worst systematic error of 0.017 %, and bounds neither.
+- Full scale is a conditional budget. Gradient is unbounded. The computed rail
+  voltage drop of the drawn layout is 7.4 % of the mirror ratio at its bound and
+  exceeds the +/-2 % mirror budget; alone it gives 0.63 LSB INL and 0.94 LSB
+  DNL (DR-0011, `verification/rail-ir/`). The mirror PVT grid
+  (`sim/mirror/request.json`) has run, with a worst systematic error of 0.017 %,
+  and covers neither.
 - INL, DNL, SFDR and unit-cell mismatch are design targets, not demonstrated
   (DR-0001). The smoke Monte Carlo uses a placeholder device.
 

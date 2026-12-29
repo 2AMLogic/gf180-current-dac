@@ -60,6 +60,12 @@ and the unit-cell Monte Carlo campaign stays **unrun**.
 | P2 | Switching sequence | raster, centroid-pairs, inout-pairs (modelled), plus a hierarchical symmetric order and a randomized-within-pairs order | Is inout-pairs the best choice or only the best of three? Does a randomized order trade INL for spurious tones? | Dynamic simulation of the decoder and glitch behaviour (unrun) | SFDR consequence of each sequence; the model is static INL only |
 | Y1 | Yield interpretation | a yield figure per scenario above, reported with its scenario | Which of these may be called process yield? | All of: gradient data about this process, simulated unit-cell sigma, extracted layout parasitics, and silicon or a foundry-qualified model | Process yield stays unavailable until those exist; until then every yield is an assumed-model yield and is labelled so |
 
+O3, bias-line part: computed for the drawn layout in
+[`verification/rail-ir/`](../verification/rail-ir/README.md). `vbn` and `iref`
+carry no DC current into the array. The ground rail `vss` does, and its drop is
+large (DR-0011). The sequence-interaction question above is answered only for
+that layout.
+
 ## 4. Interpretation rules for any future run
 
 - Report each result with its scenario ID, the seed, the sample count and the

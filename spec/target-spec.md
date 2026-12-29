@@ -35,7 +35,7 @@ is the graded tier; fallback and stretch values are in section 2.
 | INL, endpoint-corrected | -0.5 LSB | 0 | +0.5 LSB | sigma-yield: >= 99.7 % of Monte Carlo samples have max abs INL <= 0.5 LSB (section 4) | PVT x mismatch x gradient |
 | DNL | -0.5 LSB | 0 | +0.5 LSB | same samples, max abs DNL <= 0.5 LSB; model p99.7 is 0.20 LSB at the sizing point | PVT x mismatch x gradient |
 | SFDR | 60 dBc | n/a | n/a | tone at 45 MHz (0.45 fs, coherent bin), amplitude 0 dBFS and -6 dBFS, 100 MS/s; also graded at 10 MHz; differential, into the load below | PVT, mismatch on |
-| Full-scale current | 1.8 mA | 2.05 mA | 2.2 mA | per output, all unary and binary cells on, untrimmed and uncalibrated, reference input anywhere in its row; +/-2 % mirror budget **not shown** (DR-0011) | PVT |
+| Full-scale current | 1.8 mA | 2.05 mA | 2.2 mA | per output, all unary and binary cells on, untrimmed and uncalibrated, reference input anywhere in its row; +/-2 % mirror budget **not shown**; computed rail drop alone exceeds it (DR-0011) | PVT |
 | Output load | 50 ohm | 50 ohm | 50 ohm | exact test condition: ideal off-chip resistor from each output to the rail opposite the cell polarity; differential full scale +/-102 mV across 2 x 50 ohm at typ | n/a |
 | Output compliance | rail -0.15 V | rail -0.1 V | rail | cell stack stays saturated with the output node anywhere in this range; at 2.97 V the node sits at 2.82 V at the low end | PVT |
 | Unit output impedance (DC) | 12.8 Mohm | n/a | n/a | one LSB cell, all cells on gives >= 12.5 kohm total; derived from SFDR (section 5) | PVT |
@@ -66,7 +66,8 @@ It says nothing about SFDR or the output capacitance row.
 
 Rows 7 and 16 (full-scale and reference current) are **not shown**. The
 mirror grid has run (its systematic term is at most 0.017 %, DR-0011), but
-gradient and IR drop are unbounded, and the bias loop has no offset bound
+gradient is unbounded, the computed rail voltage drop of the drawn layout is
+7.4 % of the ratio at its bound (DR-0011), and the bias loop has no offset bound
 over the full bandgap window. Update rate has
 provisional digital timing only and power is a budget. See DR-0001 for
 the evidence still needed.
@@ -179,8 +180,13 @@ sigma_u total = 0.75 %, inout-pairs sequence): yield 99.92 %, p99.7 max abs
 INL 0.446 LSB, p99.7 max abs DNL 0.199 LSB. With the raster sequence the same
 point yields 35.66 %: the sequence, not the mismatch, is what the gradient
 punishes. The current-source device alone gets 0.50 %; the other 0.56 %
-(quadrature) is left for cascode, switch and bias-line IR drop, which this
-repository has not yet modelled.
+(quadrature) is left for cascode, switch and bias-line IR drop. Cascode and
+switch are not modelled. IR drop is computed for the drawn layout
+(`verification/rail-ir/`, DR-0011), and it is a deterministic pattern, not a
+term to add in quadrature: at its bound it alone gives 0.63 LSB endpoint INL and
+0.94 LSB DNL, outside the 0.5 LSB limits, mostly from the `vss` mesh (the bias
+lines carry no current into the array). **The yield above does not include it
+and does not apply to the drawn rails.**
 
 **Sizing.** The PDK's threshold and mobility draws do not depend on corner,
 but the current sigma they cause does:

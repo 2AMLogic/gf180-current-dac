@@ -3,8 +3,9 @@
 WORK_LOG.md citation gate (issue #113).
 
 Exit 2 from a TESTS child reports SKIP only where the entry is explicitly
-marked may_skip — today only `layout/gen_array.py --check`, whose klayout
-import may legitimately be absent. Any other entry exiting 2 (e.g. an
+marked may_skip — today only the entries that import klayout
+(`layout/gen_array.py --check` and the `verification/rail-ir/` pair), which may
+legitimately be absent. Any other entry exiting 2 (e.g. an
 argparse usage error after a flag rename) is a break and must fail the
 gate, never pass silently. The stubs are real child processes (`sys.exit`)
 so the actual return-code path is exercised, not a mocked subprocess.
@@ -80,12 +81,14 @@ class TestPerEntrySkipContract(unittest.TestCase):
         check_ci.check_tests(errors)
         self.assertEqual(errors, [])
 
-    def test_only_gen_array_may_skip(self):
-        # The allowlist must not widen silently: gen_array's klayout
-        # provisioning gap is the only sanctioned reason to skip.
+    def test_only_klayout_entries_may_skip(self):
+        # The allowlist must not widen silently: a klayout provisioning gap is
+        # the only sanctioned reason to skip, and these are the entries that
+        # import it.
         marked = [" ".join(cmd[1:]) for cmd, may_skip in check_ci.TESTS if may_skip]
-        self.assertEqual(len(marked), 1)
-        self.assertIn("layout/gen_array.py --check", marked[0])
+        self.assertEqual(marked, ["layout/gen_array.py --check",
+                                  "verification/rail-ir/test_rail_ir.py",
+                                  "verification/rail-ir/rail_ir.py --check"])
 
 
 REAL_ITEMS = {

@@ -63,7 +63,7 @@ claims nothing about meeting it.
 | DNL | sizing model only | same as INL |
 | SFDR | none; section 5 is a requirement derivation | transient simulation of the block |
 | Power | none; a budget | derivation and simulation |
-| Full-scale current | conditional budget (DR-0011); systematic mirror ratio simulated over the 45-corner `PVT` grid (`sim/mirror/`) | bias loop simulation; bounds on mirror gradient and IR drop from layout |
+| Full-scale current | conditional budget (DR-0011); systematic mirror ratio simulated over the 45-corner `PVT` grid (`sim/mirror/`) | bias loop simulation; a bound on mirror gradient; `vss` routing that brings the computed IR drop (`verification/rail-ir/`, over budget as drawn) inside the budget |
 | Reference current input | conditional budget (DR-0011); offset unbounded at the low end of the reference window (I10) | bias loop simulation across the bandgap window with the external resistor; pad leakage of the chosen pad cell |
 | Unit-cell source mismatch and gate area | analytic, from PDK coefficients and a simulated gm/Id | unit-cell mismatch Monte Carlo |
 
