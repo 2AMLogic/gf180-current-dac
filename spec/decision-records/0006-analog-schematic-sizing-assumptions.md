@@ -73,3 +73,16 @@ overtaken by DR-0011. The spec now states the 1023:10 = 102.3 mirror ratio.
 The current-source area floor is 53.6 um^2 at the worst corner, not 26.53
 um^2, so the drawn M1 (W 2.6 um, L 10.3 um) is **below the floor**. No
 schematic or layout is changed by this note.
+
+## Note (2026-12-29, output resistance simulation, issue #278)
+
+Not a status change; this record stays `proposed`. The cascode M2 entry
+above says "not sized for the 12.8 Mohm requirement". The drawn cell has now
+been simulated against it
+([record](../../sim/unit-rout/records/20261229-165811-corners.md)):
+it meets 12.8 Mohm at all 45 corners and 19/20/21 uA, worst 9.49 Gohm at ff,
+3.63 V, 125 C, 19 uA. Least headroom is on switch Msp (Vds - Vdsat 0.445 V).
+Schematic level only: no mismatch and no extraction. M2's size is still an
+assumption (it was not optimised), and the switch capacitance, full-scale and
+mismatch statements above are unaffected. The result is for the current M1;
+rerun `sim/unit-rout/` after a resize.

@@ -1,0 +1,878 @@
+{
+  "netlist": "rout.spice",
+  "engine": "ngspice",
+  "models": {
+    "pdk": "gf180mcuD",
+    "lib": "libs.tech/ngspice/sm141064.ngspice"
+  },
+  "analysis_steps": [
+    {
+      "name": "dc_lo",
+      "alter": {
+        "Vodut19": 0.15,
+        "Vodut20": 0.15,
+        "Vodut21": 0.15,
+        "Voleak19": 0.15,
+        "Voleak20": 0.15,
+        "Voleak21": 0.15,
+        "Vonocas19": 0.15,
+        "Vonocas20": 0.15,
+        "Vonocas21": 0.15,
+        "Vom1only19": 0.15,
+        "Vom1only20": 0.15,
+        "Vom1only21": 0.15
+      },
+      "analysis": {
+        "kind": "op",
+        "args": ""
+      },
+      "measurements": [
+        {
+          "name": "i_dut19",
+          "expr": "i(vodut19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_dut20",
+          "expr": "i(vodut20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_dut21",
+          "expr": "i(vodut21)",
+          "unit": "A"
+        },
+        {
+          "name": "i_leak19",
+          "expr": "i(voleak19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_leak20",
+          "expr": "i(voleak20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_leak21",
+          "expr": "i(voleak21)",
+          "unit": "A"
+        },
+        {
+          "name": "i_nocas19",
+          "expr": "i(vonocas19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_nocas20",
+          "expr": "i(vonocas20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_nocas21",
+          "expr": "i(vonocas21)",
+          "unit": "A"
+        },
+        {
+          "name": "i_m1only19",
+          "expr": "i(vom1only19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_m1only20",
+          "expr": "i(vom1only20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_m1only21",
+          "expr": "i(vom1only21)",
+          "unit": "A"
+        },
+        {
+          "name": "vds_src_dut19",
+          "expr": "@m.xdut19.xm1.m0[vds]",
+          "unit": "V"
+        },
+        {
+          "name": "vdsat_src_dut19",
+          "expr": "@m.xdut19.xm1.m0[vdsat]",
+          "unit": "V"
+        },
+        {
+          "name": "vds_cas_dut19",
+          "expr": "@m.xdut19.xm2.m0[vds]",
+          "unit": "V"
+        },
+        {
+          "name": "vdsat_cas_dut19",
+          "expr": "@m.xdut19.xm2.m0[vdsat]",
+          "unit": "V"
+        },
+        {
+          "name": "vds_sw_dut19",
+          "expr": "@m.xdut19.xmsp.m0[vds]",
+          "unit": "V"
+        },
+        {
+          "name": "vdsat_sw_dut19",
+          "expr": "@m.xdut19.xmsp.m0[vdsat]",
+          "unit": "V"
+        },
+        {
+          "name": "vds_src_dut20",
+          "expr": "@m.xdut20.xm1.m0[vds]",
+          "unit": "V"
+        },
+        {
+          "name": "vdsat_src_dut20",
+          "expr": "@m.xdut20.xm1.m0[vdsat]",
+          "unit": "V"
+        },
+        {
+          "name": "vds_cas_dut20",
+          "expr": "@m.xdut20.xm2.m0[vds]",
+          "unit": "V"
+        },
+        {
+          "name": "vdsat_cas_dut20",
+          "expr": "@m.xdut20.xm2.m0[vdsat]",
+          "unit": "V"
+        },
+        {
+          "name": "vds_sw_dut20",
+          "expr": "@m.xdut20.xmsp.m0[vds]",
+          "unit": "V"
+        },
+        {
+          "name": "vdsat_sw_dut20",
+          "expr": "@m.xdut20.xmsp.m0[vdsat]",
+          "unit": "V"
+        },
+        {
+          "name": "vds_src_dut21",
+          "expr": "@m.xdut21.xm1.m0[vds]",
+          "unit": "V"
+        },
+        {
+          "name": "vdsat_src_dut21",
+          "expr": "@m.xdut21.xm1.m0[vdsat]",
+          "unit": "V"
+        },
+        {
+          "name": "vds_cas_dut21",
+          "expr": "@m.xdut21.xm2.m0[vds]",
+          "unit": "V"
+        },
+        {
+          "name": "vdsat_cas_dut21",
+          "expr": "@m.xdut21.xm2.m0[vdsat]",
+          "unit": "V"
+        },
+        {
+          "name": "vds_sw_dut21",
+          "expr": "@m.xdut21.xmsp.m0[vds]",
+          "unit": "V"
+        },
+        {
+          "name": "vdsat_sw_dut21",
+          "expr": "@m.xdut21.xmsp.m0[vdsat]",
+          "unit": "V"
+        }
+      ]
+    },
+    {
+      "name": "ac_lo",
+      "analysis": {
+        "kind": "ac",
+        "args": "lin 1 1 1"
+      },
+      "measurements": [
+        {
+          "name": "r_dut19",
+          "expr": "-1/real(i(vodut19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_dut20",
+          "expr": "-1/real(i(vodut20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_dut21",
+          "expr": "-1/real(i(vodut21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_leak19",
+          "expr": "-1/real(i(voleak19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_leak20",
+          "expr": "-1/real(i(voleak20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_leak21",
+          "expr": "-1/real(i(voleak21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_nocas19",
+          "expr": "-1/real(i(vonocas19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_nocas20",
+          "expr": "-1/real(i(vonocas20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_nocas21",
+          "expr": "-1/real(i(vonocas21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_m1only19",
+          "expr": "-1/real(i(vom1only19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_m1only20",
+          "expr": "-1/real(i(vom1only20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_m1only21",
+          "expr": "-1/real(i(vom1only21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "dc_mid",
+      "alter": {
+        "Vodut19": 0.075,
+        "Vodut20": 0.075,
+        "Vodut21": 0.075,
+        "Voleak19": 0.075,
+        "Voleak20": 0.075,
+        "Voleak21": 0.075,
+        "Vonocas19": 0.075,
+        "Vonocas20": 0.075,
+        "Vonocas21": 0.075,
+        "Vom1only19": 0.075,
+        "Vom1only20": 0.075,
+        "Vom1only21": 0.075
+      },
+      "analysis": {
+        "kind": "op",
+        "args": ""
+      },
+      "measurements": [
+        {
+          "name": "i_dut19",
+          "expr": "i(vodut19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_dut20",
+          "expr": "i(vodut20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_dut21",
+          "expr": "i(vodut21)",
+          "unit": "A"
+        },
+        {
+          "name": "i_leak19",
+          "expr": "i(voleak19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_leak20",
+          "expr": "i(voleak20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_leak21",
+          "expr": "i(voleak21)",
+          "unit": "A"
+        },
+        {
+          "name": "i_nocas19",
+          "expr": "i(vonocas19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_nocas20",
+          "expr": "i(vonocas20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_nocas21",
+          "expr": "i(vonocas21)",
+          "unit": "A"
+        },
+        {
+          "name": "i_m1only19",
+          "expr": "i(vom1only19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_m1only20",
+          "expr": "i(vom1only20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_m1only21",
+          "expr": "i(vom1only21)",
+          "unit": "A"
+        }
+      ]
+    },
+    {
+      "name": "ac_mid",
+      "analysis": {
+        "kind": "ac",
+        "args": "lin 1 1 1"
+      },
+      "measurements": [
+        {
+          "name": "r_dut19",
+          "expr": "-1/real(i(vodut19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_dut20",
+          "expr": "-1/real(i(vodut20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_dut21",
+          "expr": "-1/real(i(vodut21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_leak19",
+          "expr": "-1/real(i(voleak19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_leak20",
+          "expr": "-1/real(i(voleak20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_leak21",
+          "expr": "-1/real(i(voleak21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_nocas19",
+          "expr": "-1/real(i(vonocas19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_nocas20",
+          "expr": "-1/real(i(vonocas20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_nocas21",
+          "expr": "-1/real(i(vonocas21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_m1only19",
+          "expr": "-1/real(i(vom1only19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_m1only20",
+          "expr": "-1/real(i(vom1only20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_m1only21",
+          "expr": "-1/real(i(vom1only21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        }
+      ]
+    },
+    {
+      "name": "dc_hi",
+      "alter": {
+        "Vodut19": 0.0,
+        "Vodut20": 0.0,
+        "Vodut21": 0.0,
+        "Voleak19": 0.0,
+        "Voleak20": 0.0,
+        "Voleak21": 0.0,
+        "Vonocas19": 0.0,
+        "Vonocas20": 0.0,
+        "Vonocas21": 0.0,
+        "Vom1only19": 0.0,
+        "Vom1only20": 0.0,
+        "Vom1only21": 0.0
+      },
+      "analysis": {
+        "kind": "op",
+        "args": ""
+      },
+      "measurements": [
+        {
+          "name": "i_dut19",
+          "expr": "i(vodut19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_dut20",
+          "expr": "i(vodut20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_dut21",
+          "expr": "i(vodut21)",
+          "unit": "A"
+        },
+        {
+          "name": "i_leak19",
+          "expr": "i(voleak19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_leak20",
+          "expr": "i(voleak20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_leak21",
+          "expr": "i(voleak21)",
+          "unit": "A"
+        },
+        {
+          "name": "i_nocas19",
+          "expr": "i(vonocas19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_nocas20",
+          "expr": "i(vonocas20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_nocas21",
+          "expr": "i(vonocas21)",
+          "unit": "A"
+        },
+        {
+          "name": "i_m1only19",
+          "expr": "i(vom1only19)",
+          "unit": "A"
+        },
+        {
+          "name": "i_m1only20",
+          "expr": "i(vom1only20)",
+          "unit": "A"
+        },
+        {
+          "name": "i_m1only21",
+          "expr": "i(vom1only21)",
+          "unit": "A"
+        }
+      ]
+    },
+    {
+      "name": "ac_hi",
+      "analysis": {
+        "kind": "ac",
+        "args": "lin 1 1 1"
+      },
+      "measurements": [
+        {
+          "name": "r_dut19",
+          "expr": "-1/real(i(vodut19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_dut20",
+          "expr": "-1/real(i(vodut20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_dut21",
+          "expr": "-1/real(i(vodut21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_leak19",
+          "expr": "-1/real(i(voleak19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_leak20",
+          "expr": "-1/real(i(voleak20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_leak21",
+          "expr": "-1/real(i(voleak21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_nocas19",
+          "expr": "-1/real(i(vonocas19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_nocas20",
+          "expr": "-1/real(i(vonocas20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_nocas21",
+          "expr": "-1/real(i(vonocas21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_m1only19",
+          "expr": "-1/real(i(vom1only19))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_m1only20",
+          "expr": "-1/real(i(vom1only20))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        },
+        {
+          "name": "r_m1only21",
+          "expr": "-1/real(i(vom1only21))",
+          "unit": "ohm",
+          "limits": {
+            "min": 12800000.0
+          }
+        }
+      ]
+    }
+  ],
+  "measurements": [
+    {
+      "name": "di_dut19",
+      "expr": "dc_hi.i_dut19 - dc_lo.i_dut19",
+      "unit": "A"
+    },
+    {
+      "name": "req_dut19",
+      "expr": "0.15/abs(di_dut19)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    },
+    {
+      "name": "di_dut20",
+      "expr": "dc_hi.i_dut20 - dc_lo.i_dut20",
+      "unit": "A"
+    },
+    {
+      "name": "req_dut20",
+      "expr": "0.15/abs(di_dut20)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    },
+    {
+      "name": "di_dut21",
+      "expr": "dc_hi.i_dut21 - dc_lo.i_dut21",
+      "unit": "A"
+    },
+    {
+      "name": "req_dut21",
+      "expr": "0.15/abs(di_dut21)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    },
+    {
+      "name": "di_leak19",
+      "expr": "dc_hi.i_leak19 - dc_lo.i_leak19",
+      "unit": "A"
+    },
+    {
+      "name": "req_leak19",
+      "expr": "0.15/abs(di_leak19)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    },
+    {
+      "name": "di_leak20",
+      "expr": "dc_hi.i_leak20 - dc_lo.i_leak20",
+      "unit": "A"
+    },
+    {
+      "name": "req_leak20",
+      "expr": "0.15/abs(di_leak20)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    },
+    {
+      "name": "di_leak21",
+      "expr": "dc_hi.i_leak21 - dc_lo.i_leak21",
+      "unit": "A"
+    },
+    {
+      "name": "req_leak21",
+      "expr": "0.15/abs(di_leak21)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    },
+    {
+      "name": "di_nocas19",
+      "expr": "dc_hi.i_nocas19 - dc_lo.i_nocas19",
+      "unit": "A"
+    },
+    {
+      "name": "req_nocas19",
+      "expr": "0.15/abs(di_nocas19)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    },
+    {
+      "name": "di_nocas20",
+      "expr": "dc_hi.i_nocas20 - dc_lo.i_nocas20",
+      "unit": "A"
+    },
+    {
+      "name": "req_nocas20",
+      "expr": "0.15/abs(di_nocas20)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    },
+    {
+      "name": "di_nocas21",
+      "expr": "dc_hi.i_nocas21 - dc_lo.i_nocas21",
+      "unit": "A"
+    },
+    {
+      "name": "req_nocas21",
+      "expr": "0.15/abs(di_nocas21)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    },
+    {
+      "name": "di_m1only19",
+      "expr": "dc_hi.i_m1only19 - dc_lo.i_m1only19",
+      "unit": "A"
+    },
+    {
+      "name": "req_m1only19",
+      "expr": "0.15/abs(di_m1only19)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    },
+    {
+      "name": "di_m1only20",
+      "expr": "dc_hi.i_m1only20 - dc_lo.i_m1only20",
+      "unit": "A"
+    },
+    {
+      "name": "req_m1only20",
+      "expr": "0.15/abs(di_m1only20)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    },
+    {
+      "name": "di_m1only21",
+      "expr": "dc_hi.i_m1only21 - dc_lo.i_m1only21",
+      "unit": "A"
+    },
+    {
+      "name": "req_m1only21",
+      "expr": "0.15/abs(di_m1only21)",
+      "unit": "ohm",
+      "limits": {
+        "min": 12800000.0
+      }
+    }
+  ],
+  "options": {
+    "timeout_s": 600,
+    "keep_artifacts": false,
+    "ngspice_options": {
+      "gmin": 1e-15,
+      "reltol": 1e-06,
+      "abstol": 1e-15,
+      "vntol": 1e-09
+    }
+  },
+  "corners": {
+    "process": [
+      {
+        "name": "tt",
+        "sections": [
+          "typical"
+        ]
+      },
+      {
+        "name": "ff",
+        "sections": [
+          "ff"
+        ]
+      },
+      {
+        "name": "ss",
+        "sections": [
+          "ss"
+        ]
+      },
+      {
+        "name": "fs",
+        "sections": [
+          "fs"
+        ]
+      },
+      {
+        "name": "sf",
+        "sections": [
+          "sf"
+        ]
+      }
+    ],
+    "temperature_c": [
+      -40,
+      27,
+      125
+    ],
+    "supply_v": {
+      "vvdd": [
+        2.97,
+        3.3,
+        3.63
+      ]
+    }
+  }
+}
