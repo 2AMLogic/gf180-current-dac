@@ -8,6 +8,12 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 
 - [2026-10](work_log/WORK_LOG_2026-10.md)
 
+### 2026-12-28
+
+- **PR #272**: chore(loom): resync installed Loom to v0.20.196
+- **PR #29**: docs(spec): add ratification packet for the key reviews
+- **Issue #22** (closed): Open the spec ratification PR for DR-0001..DR-0005 and get both key reviews
+
 ### 2026-12-26
 
 - **PR #269**: refactor: keep the owning run with each decoder STA deck conflict
