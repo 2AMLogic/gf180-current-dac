@@ -8,6 +8,16 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 
 - [2026-10](work_log/WORK_LOG_2026-10.md)
 
+### 2026-12-29
+
+- **PR #281**: sim: unit-cell output resistance and headroom over the 45 corners
+- **PR #280**: chore(loom): resync installed Loom to v0.20.203
+- **PR #277**: chore(loom): resync installed Loom to v0.20.200
+- **PR #274**: feat(sim): run the 45-corner mirror grid and record its worst systematic error (0.017 %)
+- **PR #276**: chore(loom): resync installed Loom to v0.20.199
+- **Issue #278** (closed): Measure the unit cell's output impedance and headroom over the 45 corners
+- **Issue #273** (closed): Run the 45-corner systematic mirror-ratio grid that decision record 0011 still needs
+
 ### 2026-12-28
 
 - **PR #272**: chore(loom): resync installed Loom to v0.20.196
@@ -243,13 +253,4 @@ Chronological record of merged PRs and closed issues. Maintained by the Guide ro
 ### 2026-11-01
 
 - **PR #55**: Bump Repo Skills 0.24.7 -> 0.25.1
-
-### 2026-10-28
-
-- **Issue #35** (closed): T1 item 4 (LVS clean): klt lvs match of the analog array against its schematic netlist and of the decoder against its gate-level netlist
-- **Issue #38** (closed): T1 item 11 (power delivery): klt erc supply spec for the array and decoder supplies, PDN and LVS power verdicts
-- **Issue #51** (closed): T1 item 2/4 prerequisite: route and pin the analog array (wiring, 72 pins, substrate/well taps) so analog LVS can match
-- **PR #52**: feat(layout): route and pin the analog array so extraction yields all 72 reference pins
-- **PR #53**: feat(lvs): analog LVS match with the 133-dummy ring; cite item 4 for both partitions
-- **PR #54**: feat(erc): supply ERC evidence for both partitions, item 11 met
 
