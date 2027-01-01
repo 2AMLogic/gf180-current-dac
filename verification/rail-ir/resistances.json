@@ -1,0 +1,14 @@
+{
+  "_comment": "Read from the PDK revision in sim/pdk.json; `rail_ir.py --record` re-reads the two files and fails if these differ. The techlef states no temperature; its values are taken at the 25 C tnom of the ngspice rm1..rm4 subcircuits. Neither file gives a via temperature coefficient; the metal one is applied to vias too (assumption).",
+  "pdk_revision": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+  "techlef": "libs.ref/gf180mcu_fd_sc_mcu7t5v0/techlef/gf180mcu_fd_sc_mcu7t5v0__{corner}.tlef",
+  "ngspice_model": "libs.tech/ngspice/sm141064.ngspice",
+  "metal_ohm_per_sq": {
+    "min": {"1": 0.076, "2": 0.076, "3": 0.076, "4": 0.076, "5": 0.050},
+    "nom": {"1": 0.090, "2": 0.090, "3": 0.090, "4": 0.090, "5": 0.060},
+    "max": {"1": 0.104, "2": 0.104, "3": 0.104, "4": 0.104, "5": 0.070}
+  },
+  "via_ohm_per_cut": {"min": 0.0, "nom": 4.5, "max": 15.0},
+  "tc1_per_k": 0.00333,
+  "tnom_c": 25
+}

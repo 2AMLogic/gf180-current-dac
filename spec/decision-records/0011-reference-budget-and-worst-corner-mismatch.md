@@ -5,7 +5,8 @@
 - **Decided by**: pending operator ratification (with DR-0001). Raised by the
   EE-key review of the ratification packet (PR #29, findings F1 to F3).
   Revised 2026-12-28 for the EE review at `ccc2990`, and again on 2026-12-28
-  for the 45-corner mirror grid (#273).
+  for the 45-corner mirror grid (#273). Revised 2026-12-29 for the computed
+  rail voltage drop (#279).
 
 ## Context
 
@@ -73,7 +74,8 @@ random mismatch, Vds mismatch, gradient and IR drop.
 |---|---|---|
 | systematic (operating-point) ratio error | at most 0.017 % | simulated over the 45-corner grid (5 process x 3 temperatures x 3 supplies, 3 reference currents), batch job `klt-sim-224f581c0b2a`, `sim/mirror/records/20261228-182505-corners.md`; worst at ff, 3.63 V, 125 C, 19 uA |
 | random mismatch, 3 sigma, 10 reference units against 1023 array units | 0.48 % at the area floor (0.67 % on the drawn cell) | analytic: 3 x sigma_u x sqrt(1/10 + 1/1023), sigma_u = 0.50 % (0.70 %), source devices only |
-| gradient across reference and array, ground and bias-line IR drop | unbounded | reference devices are placed, but no gradient bound or distributed rail extraction is available |
+| ground and bias-rail IR drop, drawn layout | **7.5 % in the worst modelled case**; 3.0 % at nominal resistance, gm/Id and load. Exceeds the whole budget | computed, not measured: distributed network of the drawn `vss`, `vbn`, `iref` metal, [record](../../verification/rail-ir/records/20261229-211420.md) |
+| gradient across reference and array | unbounded | reference devices are placed, but no gradient bound is available |
 
 The simulated systematic term is near zero by construction: reference and
 output legs have the same current density in both stacked devices, and the
@@ -85,20 +87,88 @@ ran as batch job `klt-sim-224f581c0b2a` (45 of 45 units passed,
 current). Every ratio is above 102.3 except at ss and sf at 2.97 V, where it
 is at most 0.0003 below; the one-corner record
 `sim/mirror/records/20261224-090024-single.md` is that best corner. The grid
-covers only the systematic term. The unused budget gives no bound on gradient
-or IR drop. A cell or cascode resize that changes the density match requires
-a rerun.
+covers only the systematic term. It gives no bound on gradient or IR drop. A
+cell or cascode resize that changes the density match requires a rerun.
 
-The [layout generator](../../layout/gen_array.py) places the reference pairs
-in the bias block above the array. The committed
-[PEX record](../../verification/pex/README.md) uses a single lumped resistance
-per net, so it cannot resolve voltage drop along the ground and bias rails.
-Bounding that drop requires distributed resistance on the critical rails and
-simulation of the extracted network. A spatial-gradient bound is also open.
+**Rail voltage drop** (computed, not measured;
+[method](../../verification/rail-ir/README.md)). The
+[layout generator](../../layout/gen_array.py) places the reference pairs in the
+bias block above the array, and the `vss` mesh is drawn in 0.28 um wire. With
+all 1023 array units and 10 reference units conducting, `vss` sits 18.0 to
+29.6 mV above the connection point across the array and 11.6 to 22.5 mV across
+the reference units. Two array units differ by up to 11.6 mV. The array
+sources sit above the reference sources on average, so the mirror ratio falls.
+
+| Condition | Ratio change | Static INL, endpoint | DNL |
+|---|---|---|---|
+| worst covered resistance mix (Via3 at 0 ohm, all else max) at 125 C, gm/Id 7.173 per volt (ff, -40 C) | -7.5 % | 0.67 LSB (best-fit 0.76) | 0.99 LSB |
+| all resistances max at 125 C, same gm/Id | -7.4 % | 0.63 LSB (best-fit 0.72) | 0.94 LSB |
+| all resistances max and ff gm/Id, both at 125 C | -4.4 % | 0.36 LSB | 0.54 LSB |
+| all resistances max and ff gm/Id, both at -40 C | -4.1 % | 0.34 LSB | 0.50 LSB |
+| nominal resistance at 25 C, tt gm/Id at 27 C, high load (21 uA, ratio 1.02) | -3.2 % | 0.28 LSB | 0.42 LSB |
+| the same at nominal load (20 uA, ratio 1.00) | -3.0 % | 0.26 LSB | 0.39 LSB |
+
+Unless stated, loads are the high end of the budget (21 uA, ratio 1.02). The
+worst case is taken over 271 min / max / ideal mixes of the four metal and four
+via levels, each metric separately. Setting every resistance to maximum is not
+the worst: a smaller Via3 resistance enlarges all the errors. Intermediate
+values are not searched. The hot resistance and cold gm/Id cannot occur
+together, but the error is proportional to their product, so the product of the
+two maxima covers every single temperature.
+
+**These are results of a fixed-load, first-order model, not a bound on the
+physical circuit.** The model omits, and does not bound, the current source's
+drain voltage following the cascode (including the 0.47 mV spread of cascode
+gate voltage) and body-to-source voltage differences between the source and
+substrate taps. INL is over all 1024 codes through
+[`switching_sequence.json`](../../layout/switching_sequence.json), with the
+four binary groups at their own unit positions; endpoint means the line through
+codes 0 and 1023. These are deterministic errors alone: no random mismatch and
+no gradient (mismatch model: none; Monte Carlo samples: 0).
+
+The layout has no pads. The result assumes an ideal external connection at the
+`vss` pin label on the top M4 rail. The result depends strongly on that: over
+the other points tried (far end of the top rail, two points on the bottom rail,
+both rails together) the ratio term runs from -3.9 % to +1.5 % and endpoint INL
+from 0.59 to 0.81 LSB. A bottom-rail connection under the pin brings the ratio
+term to -0.5 %, but no point tried brings INL within 0.5 LSB. Contact,
+substrate and diffusion resistance are not in the network.
+
+The bias lines do not contribute at this level. No array gate draws current:
+`vbn` differs by 14 uV across the array gates. `iref` drops 0.64 mV from the
+pin to the reference cascodes.
+
+**The drop is too large on `vss`; the layout is not changed here.** The
+horizontal paths (M4 rails, M2 row buses) and the vertical M3 tracks all
+matter: making any one layer ideal still leaves at least 1.9 % of ratio error.
+Dividing the sheet resistance of all of M1 to M4 by k, vias unchanged, gives:
+
+| k | Ratio change | INL, endpoint |
+|---|---|---|
+| 2 | -4.0 % | 0.31 LSB |
+| 4 | -2.1 % | 0.17 LSB |
+| 8 | -1.2 % | 0.10 LSB |
+
+So, with the assumed connection, the target is an effective `vss` metal
+resistance about 8 times lower than drawn, for the drop to leave room in the
+2 % budget for random mismatch and gradient. This is not a wire width: the top
+M4 `vss` and `iref` centerlines are 0.60 um apart, so widening `vss` eightfold
+(to about 2.2 um) in place would overlap `iref`. A rail and via arrangement
+that fits has not been drawn or extracted. The sweep scales the all-max case,
+not the worst mix. Placing the reference units' ground return where
+it sees the array's mean potential could reduce the ratio term instead; that
+has not been analysed. Either change, and any unit-cell resize, requires
+`verification/rail-ir/` to be rerun. A spatial-gradient bound is also open.
 
 **Full-scale check, conditional on the mirror budget.** The extremes are
 19 uA x 102.3 x 0.98 = 1.905 mA and 21 uA x 102.3 x 1.02 = 2.191 mA,
-both inside the 1.8 to 2.2 mA row. **Row 7 is not shown.**
+both inside the 1.8 to 2.2 mA row. The drawn rails do not meet that condition.
+At the low end the loads are 1.862 uA per array unit (19 uA, ratio 0.98) and
+1.900 uA per reference unit. A solve at those loads and the worst-ratio mix
+gives -6.52 %
+([record](../../verification/rail-ir/records/20261229-211420.md)). Then
+19 uA x 102.3 x (1 - 0.0652) = 1.817 mA, and about 1.80 mA with the random and
+systematic terms, leaving nothing for gradient. **Row 7 is not shown.**
 
 **Passives.** The off-chip loads are exactly 50 ohm each for grading. This
 test condition specifies no tolerance for a physical load. The bias resistor
@@ -127,8 +197,9 @@ ff corner. The first is an error of the earlier estimate, not a corner.
 - **Widen the full-scale row**: rejected; it relaxes a performance row to fit
   an unbuilt part.
 - **Re-split the 0.75 % budget** (give the source more than 0.50 %): rejected;
-  the cascode, switch and IR-drop terms that would give up room are not
-  modelled.
+  the cascode and switch terms that would give up room are not modelled, and
+  the computed IR-drop term of the drawn layout takes room rather than giving
+  it up.
 - **Lower gm/Id with a smaller W/L**: possible, and lowers the area floor
   (43.9 um^2 at 2.3/11.2). Left to the cell design, which must check headroom.
 
@@ -141,5 +212,8 @@ ff corner. The first is an error of the earlier estimate, not a corner.
   0.70 % sigma at the worst corner. The schematic, layout and LVS records are
   unchanged by this record and must be redone for a resized cell.
 - Gate area about doubles (0.027 to 0.055 mm^2). Routing length, array IR drop
-  and gradient exposure grow with it; none is modelled.
+  and gradient exposure grow with it. The IR drop is computed for the drawn
+  cell only; gradient is not modelled.
+- **The drawn `vss` routing does not support the mirror budget.** It needs
+  wider or added metal, or a different reference ground return.
 - The opamp common-mode conflict of DR-0005 (I10) is not resolved here.

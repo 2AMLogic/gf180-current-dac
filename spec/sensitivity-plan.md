@@ -55,10 +55,17 @@ and the unit-cell Monte Carlo campaign stays **unrun**.
 | M2 | Spatial correlation of random mismatch | add a distance-dependent term (Pelgrom form, S4 in `requirements.md` is not retrieved) | Does correlation between neighbours change the gradient-like part of the error? | The PDK or foundry correlation length for this process | Correlation length: the PDK draws instances independently |
 | O1 | Switch contribution | add switch-device mismatch and charge-injection error to sigma_u, in quadrature, at 0 to 0.56 % (the budget left after the 0.50 % source) | Is the 0.56 % left over enough for switch, cascode and routing together? | Schematic-level simulation of the switch cell (unrun) | Switch sizing; no schematic exists |
 | O2 | Cascode contribution | add cascode-device mismatch at 0 to 0.3 % | Same question for the cascode | Schematic-level simulation of the cascoded cell (unrun) | Cascode sizing and its gain contribution |
-| O3 | Routing and bias-line resistance | systematic current error from IR drop along the bias line across 1023 cells, modelled as a linear then a quadratic term of 0.05 to 0.5 % | How large can bias-line drop be before it acts as an extra gradient that the sequence must cancel? | Post-layout resistance extraction of the real bias route (needs the array generator) | Routing resistance: no routing exists; extraction at array scale is itself an open `klt` question |
+| O3 | Routing and bias-line resistance | systematic current error from IR drop along the bias line across 1023 cells, modelled as a linear then a quadratic term of 0.05 to 0.5 % | How large can bias-line drop be before it acts as an extra gradient that the sequence must cancel? | Post-layout resistance extraction of the real bias route (needs the array generator) | Drawn point evaluated for one layout and sequence (below); amplitude threshold open. Extraction at array scale through `klt` is open |
 | P1 | Placement | 8 x 8 as modelled, a 16 x 4 grid, one and two dummy rings, point-symmetric versus line-symmetric | Do aspect ratio and dummies change the gradient seen by the active cells? | Layout from the array generator | Whether `klt` can generate and extract each arrangement |
 | P2 | Switching sequence | raster, centroid-pairs, inout-pairs (modelled), plus a hierarchical symmetric order and a randomized-within-pairs order | Is inout-pairs the best choice or only the best of three? Does a randomized order trade INL for spurious tones? | Dynamic simulation of the decoder and glitch behaviour (unrun) | SFDR consequence of each sequence; the model is static INL only |
 | Y1 | Yield interpretation | a yield figure per scenario above, reported with its scenario | Which of these may be called process yield? | All of: gradient data about this process, simulated unit-cell sigma, extracted layout parasitics, and silicon or a foundry-qualified model | Process yield stays unavailable until those exist; until then every yield is an assumed-model yield and is labelled so |
+
+O3, bias-line part: computed for the drawn layout in
+[`verification/rail-ir/`](../verification/rail-ir/README.md). `vbn` and `iref`
+carry no DC current into the array. The ground rail `vss` does, and its drop is
+large (DR-0011). That evaluates one drawn point: this layout with this
+switching sequence. The question above, the amplitude at which the sequence
+crosses its limit, is still open.
 
 ## 4. Interpretation rules for any future run
 

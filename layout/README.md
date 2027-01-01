@@ -150,6 +150,9 @@ Disclosed asymmetries:
   cancel.
 - `outp` / `outn` are collected only at the bottom and `vbn` / `iref` only at
   the top, so the IR drop along a column is not balanced between its two ends.
+- The `vss` mesh is drawn in 0.28 um wire. Its computed voltage drop is too
+  large for the mirror budget
+  ([`verification/rail-ir/`](../verification/rail-ir/README.md), DR-0011).
 - The 134 element-to-driver nets have different lengths (42 + 38 channel
   tracks, M5 slots at different x), so the gate-drive skew between elements is
   unequal and unmodelled. The drivers are not part of the matched array.

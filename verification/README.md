@@ -10,6 +10,7 @@ record is [`manifests/gf180-current-dac.signoff.json`](../manifests/gf180-curren
 | `rtl/` | Icarus testbench `tb_dac_digital.v` and its result (`PASS: 1024 codes`) for the digital partition | 1 (digital design sources) |
 | `functional/` | `klt functional-verification` cocotb suite for `dac_digital`, its three request documents, the two zero-delay reports (RTL and synthesized netlist) and the SDF-annotated post-route report | 7 (digital) |
 | [`sta/`](sta/README.md) | multi-corner `klt sta` on the routed `dac_digital` DEF over DR-0008's five 3.3 V corners, plus the extracted SPEF and the single-corner SDF export the item-7 run consumes | 5 (digital) — not cited: budget is `proposed` |
+| [`rail-ir/`](rail-ir/README.md) | computed DC voltage drop on the drawn `vss` / `vbn` / `iref` rails, with the mirror-ratio and INL error it causes (#279) | none — not cited |
 | [`pex/`](pex/README.md) | One `klt extract --parasitics` probe of the analog array — does extraction complete at array scale, and what does it produce | 7 (post-layout) — not claimed |
 
 Corner and Monte Carlo results (items 5–8, analog) and the analog
